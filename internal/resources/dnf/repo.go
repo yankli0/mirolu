@@ -16,14 +16,14 @@ type Repo struct {
 	Deps []string
 }
 
-func (r Repo) ID() string         { return "dnf:repo:" + r.Name }
-func (r Repo) Tool() string       { return "dnf" }
+func (r Repo) ID() string         { return "dnf.repo:" + r.Name }
+func (r Repo) Type() string       { return "dnf.repo" }
 func (r Repo) Requires() []string { return r.Deps }
 
 func (r Repo) repoPath() string { return "/etc/yum.repos.d/" + r.Name + ".repo" }
 
-func (r Repo) Check(ctx context.Context, tr core.Transport) (core.Change, error) {
-	info, err := tr.Stat(ctx, r.repoPath())
+func (r Repo) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	info, err := rc.Transport.Stat(ctx, r.repoPath(), r.Sudo)
 	if err != nil {
 		return core.Change{}, err
 	}
@@ -36,17 +36,14 @@ func (r Repo) Check(ctx context.Context, tr core.Transport) (core.Change, error)
 	}, nil
 }
 
-func (r Repo) Apply(ctx context.Context, tr core.Transport) error {
-	if err := (Tool{}).Ensure(ctx, tr); err != nil {
-		return err
-	}
-	out, err := tr.Run(ctx, core.Cmd{
+func (r Repo) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	out, err := rc.Transport.Run(ctx, core.Cmd{
 		Name: "dnf",
 		Args: []string{"config-manager", "addrepo", "--from-repofile=" + r.URL},
 		Sudo: r.Sudo,
 	})
 	if err != nil {
-		return fmt.Errorf("dnf addrepo %q: %w (%s)", r.Name, err, strings.TrimSpace(string(out.Stderr)))
+		return core.ResourceState{}, fmt.Errorf("dnf addrepo %q: %w (%s)", r.Name, err, strings.TrimSpace(string(out.Stderr)))
 	}
-	return nil
+	return core.ResourceState{ID: r.ID(), Type: r.Type()}, nil
 }

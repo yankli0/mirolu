@@ -3,9 +3,9 @@ package dev
 import (
 	"fmt"
 
+	"github.com/yankli0/mirolu/internal/resources/cmd"
+	"github.com/yankli0/mirolu/internal/resources/dnf"
 	"github.com/yankli0/mirolu/pkg/core"
-	"github.com/yankli0/mirolu/pkg/tools/dnf"
-	"github.com/yankli0/mirolu/pkg/tools/shell"
 )
 
 func gitResources(_ core.Node, cfg Config) []core.Resource {
@@ -29,7 +29,7 @@ func gitResources(_ core.Node, cfg Config) []core.Resource {
 		if e.val == "" {
 			continue
 		}
-		res = append(res, shell.Cmd{
+		res = append(res, cmd.Run{
 			Name:        "git-" + e.key,
 			CheckScript: fmt.Sprintf(`test "$(git config --global --get %s)" = %q`, e.key, e.val),
 			RunScript:   fmt.Sprintf(`git config --global %s %q`, e.key, e.val),

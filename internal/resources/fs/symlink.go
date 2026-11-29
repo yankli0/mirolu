@@ -15,12 +15,12 @@ type Symlink struct {
 	Deps   []string
 }
 
-func (s Symlink) ID() string         { return "symlink:" + s.Link }
-func (s Symlink) Tool() string       { return "fs" }
+func (s Symlink) ID() string         { return "fs.symlink:" + s.Link }
+func (s Symlink) Type() string       { return "fs.symlink" }
 func (s Symlink) Requires() []string { return s.Deps }
 
-func (s Symlink) Check(ctx context.Context, tr core.Transport) (core.Change, error) {
-	info, err := tr.Stat(ctx, s.Link)
+func (s Symlink) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	info, err := rc.Transport.Stat(ctx, s.Link, s.Sudo)
 	if err != nil {
 		return core.Change{}, err
 	}
@@ -39,6 +39,9 @@ func (s Symlink) Check(ctx context.Context, tr core.Transport) (core.Change, err
 	}, nil
 }
 
-func (s Symlink) Apply(ctx context.Context, tr core.Transport) error {
-	return tr.Symlink(ctx, s.Target, s.Link, s.Sudo)
+func (s Symlink) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	if err := rc.Transport.Symlink(ctx, s.Target, s.Link, s.Sudo); err != nil {
+		return core.ResourceState{}, err
+	}
+	return core.ResourceState{ID: s.ID(), Type: s.Type()}, nil
 }

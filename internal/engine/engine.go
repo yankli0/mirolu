@@ -25,16 +25,16 @@ func Open(node core.Node) (*Engine, error) {
 func (e *Engine) Close() error { return e.tr.Close() }
 
 // Plan runs a read-only Check pass across all node resources.
-func (e *Engine) Plan(ctx context.Context, node core.Node) (core.Plan, error) {
+func (e *Engine) Plan(ctx context.Context, node core.Node) (Plan, error) {
 	return e.run(ctx, node, false)
 }
 
 // Apply converges all node resources unless dryRun is true.
-func (e *Engine) Apply(ctx context.Context, node core.Node, dryRun bool) (core.Plan, error) {
+func (e *Engine) Apply(ctx context.Context, node core.Node, dryRun bool) (Plan, error) {
 	return e.run(ctx, node, !dryRun)
 }
 
-func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (core.Plan, error) {
+func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, error) {
 	var items []entry
 	for _, mod := range node.Modules {
 		for _, res := range mod.Build(node) {
@@ -44,18 +44,20 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (core.Plan
 
 	sorted, err := sortEntries(items)
 	if err != nil {
-		return core.Plan{}, err
+		return Plan{}, err
 	}
 
-	plan := core.Plan{
+	plan := Plan{
 		NodeName: node.Name,
 		Order:    make([]string, 0, len(sorted)),
 		Changes:  make([]core.Change, 0, len(sorted)),
 	}
 
+	rc := core.ResourceContext{Transport: e.tr}
+
 	for _, item := range sorted {
 		id := item.res.ID()
-		ch, err := item.res.Check(ctx, e.tr)
+		ch, err := item.res.Check(ctx, rc)
 		if err != nil {
 			return plan, fmt.Errorf("check %q: %w", id, err)
 		}
@@ -63,14 +65,14 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (core.Plan
 			ch.Action = core.ActionNoop
 		}
 		if apply && ch.Action.IsChange() {
-			if err := item.res.Apply(ctx, e.tr); err != nil {
+			if _, err := item.res.Apply(ctx, rc, ch); err != nil {
 				return plan, fmt.Errorf("apply %q: %w", id, err)
 			}
 		}
 
 		ch.ResourceID = id
 		ch.Module = item.module
-		ch.Tool = item.res.Tool()
+		ch.Type = item.res.Type()
 		plan.Order = append(plan.Order, id)
 		plan.Changes = append(plan.Changes, ch)
 

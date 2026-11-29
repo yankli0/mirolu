@@ -10,11 +10,12 @@ import (
 	"charm.land/lipgloss/v2/table"
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
 // RenderPlan writes a compact Lipgloss v2 table, diffs, and summary footer.
-func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
+func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	var rows [][]string
 	var diffs []core.Change
 
@@ -25,7 +26,7 @@ func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
 		if !verbose && !ch.Action.IsChange() {
 			continue
 		}
-		rows = append(rows, []string{string(ch.Action), ch.ResourceID, ch.Module, ch.Tool, ch.Summary})
+		rows = append(rows, []string{string(ch.Action), ch.ResourceID, ch.Module, ch.Type, ch.Summary})
 	}
 
 	if len(rows) == 0 {
@@ -41,7 +42,7 @@ func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
 			BorderRight(false).
 			BorderColumn(false).
 			BorderHeader(true).
-			Headers("ACTION", "RESOURCE", "MODULE", "TOOL", "DETAILS").
+			Headers("ACTION", "RESOURCE", "MODULE", "TYPE", "DETAILS").
 			Rows(rows...).
 			StyleFunc(func(row, _ int) lipgloss.Style {
 				style := lipgloss.NewStyle().Padding(0, 1)

@@ -18,15 +18,15 @@ type Packages struct {
 
 func (p Packages) ID() string {
 	if p.Name != "" {
-		return "dnf:" + p.Name
+		return "dnf.packages:" + p.Name
 	}
-	return "dnf:" + strings.Join(p.Names, ",")
+	return "dnf.packages:" + strings.Join(p.Names, ",")
 }
-func (p Packages) Tool() string       { return "dnf" }
+func (p Packages) Type() string       { return "dnf.packages" }
 func (p Packages) Requires() []string { return p.Deps }
 
-func (p Packages) Check(ctx context.Context, tr core.Transport) (core.Change, error) {
-	missing, err := missingPackages(ctx, tr, p.Names)
+func (p Packages) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	missing, err := missingPackages(ctx, rc.Transport, p.Names)
 	if err != nil {
 		return core.Change{}, err
 	}
@@ -39,21 +39,21 @@ func (p Packages) Check(ctx context.Context, tr core.Transport) (core.Change, er
 	}, nil
 }
 
-func (p Packages) Apply(ctx context.Context, tr core.Transport) error {
-	if err := (Tool{}).Ensure(ctx, tr); err != nil {
-		return err
+func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	missing, err := missingPackages(ctx, rc.Transport, p.Names)
+	if err != nil {
+		return core.ResourceState{}, err
 	}
-	missing, err := missingPackages(ctx, tr, p.Names)
-	if err != nil || len(missing) == 0 {
-		return err
+	if len(missing) == 0 {
+		return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
 	}
 
 	args := append([]string{"install", "-y", "--"}, missing...)
-	out, err := tr.Run(ctx, core.Cmd{Name: "dnf", Args: args, Sudo: p.Sudo})
+	out, err := rc.Transport.Run(ctx, core.Cmd{Name: "dnf", Args: args, Sudo: p.Sudo})
 	if err != nil {
-		return fmt.Errorf("dnf install %v: %w (%s)", missing, err, strings.TrimSpace(string(out.Stderr)))
+		return core.ResourceState{}, fmt.Errorf("dnf install %v: %w (%s)", missing, err, strings.TrimSpace(string(out.Stderr)))
 	}
-	return nil
+	return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
 }
 
 func missingPackages(ctx context.Context, tr core.Transport, names []string) ([]string, error) {

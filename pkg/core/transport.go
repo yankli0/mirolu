@@ -33,10 +33,16 @@ type Transport interface {
 	Run(ctx context.Context, cmd Cmd) (CmdResult, error)
 
 	// File primitives.
-	Stat(ctx context.Context, path string) (FileInfo, error)
-	ReadFile(ctx context.Context, path string) ([]byte, error)
+	Stat(ctx context.Context, path string, sudo bool) (FileInfo, error)
+	ReadFile(ctx context.Context, path string, sudo bool) ([]byte, error)
 	WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode, sudo bool) error
 	Symlink(ctx context.Context, target, link string, sudo bool) error
 
 	Close() error
+}
+
+// TransportFactory constructs a Transport from raw configuration (e.g. decoded TOML).
+type TransportFactory interface {
+	Name() string
+	Open(ctx context.Context, cfg map[string]any) (Transport, error)
 }

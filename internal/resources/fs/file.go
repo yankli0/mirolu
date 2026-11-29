@@ -18,8 +18,8 @@ type File struct {
 	Deps    []string
 }
 
-func (f File) ID() string         { return "file:" + f.Path }
-func (f File) Tool() string       { return "fs" }
+func (f File) ID() string         { return "fs.file:" + f.Path }
+func (f File) Type() string       { return "fs.file" }
 func (f File) Requires() []string { return f.Deps }
 
 func (f File) mode() iofs.FileMode {
@@ -29,8 +29,8 @@ func (f File) mode() iofs.FileMode {
 	return f.Mode.Perm()
 }
 
-func (f File) Check(ctx context.Context, tr core.Transport) (core.Change, error) {
-	info, err := tr.Stat(ctx, f.Path)
+func (f File) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	info, err := rc.Transport.Stat(ctx, f.Path, f.Sudo)
 	if err != nil {
 		return core.Change{}, err
 	}
@@ -42,7 +42,7 @@ func (f File) Check(ctx context.Context, tr core.Transport) (core.Change, error)
 		}, nil
 	}
 
-	existing, err := tr.ReadFile(ctx, f.Path)
+	existing, err := rc.Transport.ReadFile(ctx, f.Path, f.Sudo)
 	if err != nil {
 		return core.Change{}, err
 	}
@@ -57,6 +57,9 @@ func (f File) Check(ctx context.Context, tr core.Transport) (core.Change, error)
 	}, nil
 }
 
-func (f File) Apply(ctx context.Context, tr core.Transport) error {
-	return tr.WriteFile(ctx, f.Path, f.Content, f.mode(), f.Sudo)
+func (f File) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	if err := rc.Transport.WriteFile(ctx, f.Path, f.Content, f.mode(), f.Sudo); err != nil {
+		return core.ResourceState{}, err
+	}
+	return core.ResourceState{ID: f.ID(), Type: f.Type()}, nil
 }

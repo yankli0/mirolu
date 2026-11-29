@@ -1,5 +1,5 @@
-// Package transport provides built-in core.Transport implementations.
-package transport
+// Package local provides the built-in local core.Transport implementation.
+package local
 
 import (
 	"bytes"
@@ -15,14 +15,25 @@ import (
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-// LocalTransport executes Shell and File operations on the local host.
-type LocalTransport struct{}
+// Factory implements core.TransportFactory for the local transport.
+type Factory struct{}
 
-// NewLocal constructs a LocalTransport for the current host.
-func NewLocal() *LocalTransport { return &LocalTransport{} }
+// Name returns the registry name for the local transport.
+func (Factory) Name() string { return "local" }
+
+// Open constructs a new LocalTransport.
+func (Factory) Open(_ context.Context, _ map[string]any) (core.Transport, error) {
+	return New(), nil
+}
+
+// Transport executes Shell and File operations on the local host.
+type Transport struct{}
+
+// New constructs a Transport for the current host.
+func New() *Transport { return &Transport{} }
 
 // Run executes a shell command on the local host, using sudo -n when Sudo is set and non-root.
-func (l *LocalTransport) Run(ctx context.Context, cmd core.Cmd) (core.CmdResult, error) {
+func (l *Transport) Run(ctx context.Context, cmd core.Cmd) (core.CmdResult, error) {
 	return runCmd(ctx, cmd, nil)
 }
 
@@ -56,7 +67,7 @@ func runCmd(ctx context.Context, cmd core.Cmd, stdin []byte) (core.CmdResult, er
 }
 
 // Stat inspects path without following symlinks.
-func (l *LocalTransport) Stat(_ context.Context, path string) (core.FileInfo, error) {
+func (l *Transport) Stat(_ context.Context, path string, _ bool) (core.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return core.FileInfo{}, nil
@@ -79,13 +90,13 @@ func (l *LocalTransport) Stat(_ context.Context, path string) (core.FileInfo, er
 }
 
 // ReadFile reads the entire file at path.
-func (l *LocalTransport) ReadFile(_ context.Context, path string) ([]byte, error) {
+func (l *Transport) ReadFile(_ context.Context, path string, _ bool) ([]byte, error) {
 	// #nosec G304 -- Transport.ReadFile intentionally reads managed paths.
 	return os.ReadFile(path)
 }
 
 // WriteFile writes data atomically in the target directory and restores SELinux labels.
-func (l *LocalTransport) WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode, sudo bool) error {
+func (l *Transport) WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode, sudo bool) error {
 	if mode == 0 {
 		mode = 0o644
 	}
@@ -133,7 +144,7 @@ func (l *LocalTransport) WriteFile(ctx context.Context, path string, data []byte
 }
 
 // Symlink points link to target, replacing any existing entry.
-func (l *LocalTransport) Symlink(ctx context.Context, target, link string, sudo bool) error {
+func (l *Transport) Symlink(ctx context.Context, target, link string, sudo bool) error {
 	dir := filepath.Dir(link)
 	if sudo && os.Geteuid() != 0 {
 		if _, err := l.Run(ctx, core.Cmd{Name: "mkdir", Args: []string{"-p", "--", dir}, Sudo: true}); err != nil {
@@ -156,8 +167,8 @@ func (l *LocalTransport) Symlink(ctx context.Context, target, link string, sudo 
 	return restorecon(ctx, link, false)
 }
 
-// Close releases resources held by LocalTransport.
-func (l *LocalTransport) Close() error { return nil }
+// Close releases resources held by Transport.
+func (l *Transport) Close() error { return nil }
 
 func restorecon(ctx context.Context, path string, sudo bool) error {
 	if info, _ := os.Stat("/sys/fs/selinux/enforce"); info == nil {
