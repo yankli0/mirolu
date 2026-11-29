@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -60,7 +64,7 @@ func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, ch core.Ch
 			return core.ResourceState{}, err
 		}
 		if len(missing) == 0 {
-			return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
+			return p.resourceState(nil), nil
 		}
 	}
 
@@ -69,7 +73,26 @@ func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, ch core.Ch
 	if err != nil {
 		return core.ResourceState{}, fmt.Errorf("dnf install %v: %w (%s)", missing, err, strings.TrimSpace(string(out.Stderr)))
 	}
-	return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
+	return p.resourceState(missing), nil
+}
+
+func (p Packages) resourceState(installed []string) core.ResourceState {
+	sorted := slices.Clone(p.Names)
+	slices.Sort(sorted)
+	sum := sha256.Sum256([]byte(strings.Join(sorted, "\n")))
+	data := map[string]any{
+		"packages": sorted,
+	}
+	if len(installed) > 0 {
+		data["installed"] = slices.Clone(installed)
+	}
+	return core.ResourceState{
+		ID:        p.ID(),
+		Type:      p.Type(),
+		Hash:      "sha256:" + hex.EncodeToString(sum[:]),
+		Data:      data,
+		UpdatedAt: time.Now().UTC(),
+	}
 }
 
 func missingFromChange(ch core.Change) []string {

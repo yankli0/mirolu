@@ -33,8 +33,12 @@ func TestCmdCheckAndApply(t *testing.T) {
 	if ch.Action != core.ActionUpdate {
 		t.Fatalf("expected update on exit 1, got %+v", ch)
 	}
-	if _, err := runRes.Apply(t.Context(), rc, ch); err != nil {
+	st, err := runRes.Apply(t.Context(), rc, ch)
+	if err != nil {
 		t.Fatalf("Apply: %v", err)
+	}
+	if st.Hash == "" || st.UpdatedAt.IsZero() || st.Data["name"] != "create-marker" {
+		t.Fatalf("expected populated ResourceState, got %+v", st)
 	}
 	last := tr.Calls[len(tr.Calls)-1]
 	if last.Name != "sh" || !last.Sudo {

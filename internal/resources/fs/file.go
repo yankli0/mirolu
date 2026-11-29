@@ -3,8 +3,11 @@ package fs
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	iofs "io/fs"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -59,8 +62,20 @@ func (f File) Check(ctx context.Context, rc core.ResourceContext) (core.Change, 
 }
 
 func (f File) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
-	if err := rc.Transport.WriteFile(ctx, f.Path, f.Content, f.mode(), f.Sudo); err != nil {
+	mode := f.mode()
+	if err := rc.Transport.WriteFile(ctx, f.Path, f.Content, mode, f.Sudo); err != nil {
 		return core.ResourceState{}, err
 	}
-	return core.ResourceState{ID: f.ID(), Type: f.Type()}, nil
+	sum := sha256.Sum256(f.Content)
+	return core.ResourceState{
+		ID:   f.ID(),
+		Type: f.Type(),
+		Hash: "sha256:" + hex.EncodeToString(sum[:]),
+		Data: map[string]any{
+			"path": f.Path,
+			"mode": fmt.Sprintf("%04o", mode),
+			"sudo": f.Sudo,
+		},
+		UpdatedAt: time.Now().UTC(),
+	}, nil
 }

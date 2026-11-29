@@ -80,6 +80,7 @@ func TestEngineOrderAndRequires(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 	plan, err := eng.Plan(t.Context(), node)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -168,6 +169,7 @@ func TestEnginePlanVsApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 
 	plan, err := eng.Plan(t.Context(), node)
 	if err != nil {
@@ -231,6 +233,7 @@ func TestEngineAutoDepsAndCycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 	plan, err := eng.Plan(t.Context(), node)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -263,6 +266,7 @@ func TestEngineAutoDepsAndCycle(t *testing.T) {
 		},
 	}
 	eng2, _ := engine.Open(cycleNode)
+	eng2.SetStateDir(t.TempDir())
 	if _, err := eng2.Plan(t.Context(), cycleNode); err == nil || !strings.Contains(err.Error(), "cycle") {
 		t.Fatalf("expected auto-dep cycle error, got %v", err)
 	}
@@ -291,6 +295,7 @@ func TestEnginePreviewGuard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 	preview, err := eng.Plan(t.Context(), node)
 	if err != nil {
 		t.Fatalf("Plan: %v", err)
@@ -334,6 +339,7 @@ func TestEnginePartialFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 	plan, err := eng.Apply(t.Context(), node, false)
 	if !errors.Is(err, boom) {
 		t.Fatalf("expected boom error, got %v", err)

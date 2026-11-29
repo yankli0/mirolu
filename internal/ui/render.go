@@ -4,7 +4,9 @@ package ui
 import (
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
@@ -81,6 +83,17 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 		}
 	}
 
+	if len(plan.Orphans) > 0 {
+		if _, err := fmt.Fprintln(w, "No longer declared (left in place):"); err != nil {
+			return err
+		}
+		for _, id := range plan.Orphans {
+			if _, err := fmt.Fprintf(w, "  - %s\n", id); err != nil {
+				return err
+			}
+		}
+	}
+
 	if hasPending {
 		if _, err := fmt.Fprintln(w, "* depends on earlier changes; may differ after apply"); err != nil {
 			return err
@@ -90,4 +103,74 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	_, err := fmt.Fprintf(w, "Plan (%s): %d to change, %d unchanged.\n",
 		plan.NodeName, plan.ChangedCnt, plan.UnchangedCnt)
 	return err
+}
+
+// RenderStatus writes a human-readable summary and Lipgloss v2 table for a persisted MachineState.
+func RenderStatus(w io.Writer, st core.MachineState) error {
+	if st.UpdatedAt.IsZero() && len(st.Resources) == 0 {
+		_, err := fmt.Fprintf(w, "No state recorded for %s. Run 'mirolu apply' first.\n", st.Node)
+		return err
+	}
+
+	header := fmt.Sprintf("Node: %s", st.Node)
+	if st.Facts.Hostname != "" || st.Facts.User != "" {
+		header += fmt.Sprintf(" (host: %s, user: %s)", st.Facts.Hostname, st.Facts.User)
+	}
+	if !st.UpdatedAt.IsZero() {
+		header += fmt.Sprintf(" — last apply: %s", st.UpdatedAt.UTC().Format(time.RFC3339))
+	}
+	if _, err := fmt.Fprintln(w, header); err != nil {
+		return err
+	}
+
+	ids := make([]string, 0, len(st.Resources))
+	for id := range st.Resources {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+
+	if len(ids) == 0 {
+		_, err := fmt.Fprintln(w, "No tracked resources.")
+		return err
+	}
+
+	rows := make([][]string, 0, len(ids))
+	for _, id := range ids {
+		r := st.Resources[id]
+		updated := ""
+		if !r.UpdatedAt.IsZero() {
+			updated = r.UpdatedAt.UTC().Format(time.RFC3339)
+		}
+		rows = append(rows, []string{id, r.Module, r.Type, shortHash(r.Hash), updated})
+	}
+
+	tbl := table.New().
+		Border(lipgloss.NormalBorder()).
+		BorderTop(false).
+		BorderBottom(false).
+		BorderLeft(false).
+		BorderRight(false).
+		BorderColumn(false).
+		BorderHeader(true).
+		Headers("RESOURCE", "MODULE", "TYPE", "HASH", "UPDATED").
+		Rows(rows...).
+		StyleFunc(func(row, _ int) lipgloss.Style {
+			style := lipgloss.NewStyle().Padding(0, 1)
+			if row == table.HeaderRow {
+				return style.Bold(true)
+			}
+			return style
+		})
+	if _, err := fmt.Fprintln(w, tbl.Render()); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(w, "Status (%s): %d tracked resources.\n", st.Node, len(ids))
+	return err
+}
+
+func shortHash(h string) string {
+	if rest, ok := strings.CutPrefix(h, "sha256:"); ok && len(rest) > 12 {
+		return "sha256:" + rest[:12]
+	}
+	return h
 }

@@ -2,7 +2,10 @@ package fs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -47,5 +50,16 @@ func (s Symlink) Apply(ctx context.Context, rc core.ResourceContext, _ core.Chan
 	if err := rc.Transport.Symlink(ctx, s.Target, s.Link, s.Sudo); err != nil {
 		return core.ResourceState{}, err
 	}
-	return core.ResourceState{ID: s.ID(), Type: s.Type()}, nil
+	sum := sha256.Sum256([]byte(s.Target))
+	return core.ResourceState{
+		ID:   s.ID(),
+		Type: s.Type(),
+		Hash: "sha256:" + hex.EncodeToString(sum[:]),
+		Data: map[string]any{
+			"link":   s.Link,
+			"target": s.Target,
+			"sudo":   s.Sudo,
+		},
+		UpdatedAt: time.Now().UTC(),
+	}, nil
 }

@@ -3,8 +3,11 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -113,5 +116,15 @@ func (c Run) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) 
 	if err != nil {
 		return core.ResourceState{}, fmt.Errorf("cmd.run %q: %w (%s)", c.Name, err, strings.TrimSpace(string(out.Stderr)))
 	}
-	return core.ResourceState{ID: c.ID(), Type: c.Type()}, nil
+	sum := sha256.Sum256([]byte(c.CheckScript + "\x00" + c.RunScript))
+	return core.ResourceState{
+		ID:   c.ID(),
+		Type: c.Type(),
+		Hash: "sha256:" + hex.EncodeToString(sum[:]),
+		Data: map[string]any{
+			"name": c.Name,
+			"sudo": c.Sudo,
+		},
+		UpdatedAt: time.Now().UTC(),
+	}, nil
 }

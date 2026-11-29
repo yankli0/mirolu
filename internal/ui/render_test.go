@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/internal/ui"
@@ -147,4 +148,82 @@ func TestRenderPendingAndPartialFailure(t *testing.T) {
 			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
 		}
 	}
+}
+
+func TestRenderPlanOrphans(t *testing.T) {
+	plan := engine.Plan{
+		NodeName:     "demo",
+		UnchangedCnt: 1,
+		Orphans:      []string{"fs.file:/etc/old.conf", "dnf.repo:legacy"},
+	}
+
+	var buf bytes.Buffer
+	if err := ui.RenderPlan(&buf, plan, false); err != nil {
+		t.Fatalf("RenderPlan: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"No longer declared (left in place):",
+		"  - fs.file:/etc/old.conf",
+		"  - dnf.repo:legacy",
+	} {
+		if !bytes.Contains(buf.Bytes(), []byte(want)) {
+			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
+func TestRenderStatus(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := ui.RenderStatus(&buf, core.MachineState{Node: "demo"}); err != nil {
+			t.Fatalf("RenderStatus empty: %v", err)
+		}
+		if !bytes.Contains(buf.Bytes(), []byte("No state recorded for demo")) {
+			t.Fatalf("unexpected empty status output: %s", buf.String())
+		}
+	})
+
+	t.Run("populated", func(t *testing.T) {
+		ts := time.Date(2026, 11, 29, 17, 0, 0, 0, time.UTC)
+		st := core.MachineState{
+			Node:      "demo",
+			RunID:     "abc123",
+			UpdatedAt: ts,
+			Facts:     core.Facts{Hostname: "demo-host", User: "demo", Home: "/home/demo"},
+			Resources: map[string]core.ResourceState{
+				"fs.file:/etc/motd": {
+					ID:        "fs.file:/etc/motd",
+					Type:      "fs.file",
+					Module:    "baseos",
+					Hash:      "sha256:0123456789abcdef0123456789abcdef",
+					UpdatedAt: ts,
+				},
+			},
+		}
+
+		var buf bytes.Buffer
+		if err := ui.RenderStatus(&buf, st); err != nil {
+			t.Fatalf("RenderStatus: %v", err)
+		}
+		out := buf.String()
+		for _, want := range []string{
+			"Node: demo (host: demo-host, user: demo)",
+			"fs.file:/etc/motd",
+			"sha256:0123456789ab",
+			"Status (demo): 1 tracked resources.",
+		} {
+			if !bytes.Contains(buf.Bytes(), []byte(want)) {
+				t.Fatalf("expected status output to contain %q, got:\n%s", want, out)
+			}
+		}
+
+		var jbuf bytes.Buffer
+		if err := ui.WriteJSON(&jbuf, st); err != nil {
+			t.Fatalf("WriteJSON: %v", err)
+		}
+		if !bytes.Contains(jbuf.Bytes(), []byte(`"sha256:0123456789abcdef0123456789abcdef"`)) {
+			t.Fatalf("expected full hash in JSON output, got:\n%s", jbuf.String())
+		}
+	})
 }

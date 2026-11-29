@@ -68,6 +68,7 @@ func Execute(version, commit, date string) int {
 		newVersionCmd(version, commit, date),
 		newPlanCmd(),
 		newApplyCmd(),
+		newStatusCmd(),
 	)
 	if err := root.Execute(); err != nil {
 		if exitErr, ok := errors.AsType[exitError](err); ok {

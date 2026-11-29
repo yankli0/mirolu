@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -11,8 +14,14 @@ import (
 // Engine runs Plan and Apply for a Node over its Transport.
 type Engine struct {
 	tr          core.Transport
+	stateDir    string
 	facts       core.Facts
 	factsProbed bool
+}
+
+// SetStateDir overrides the directory where per-node MachineState JSON files are stored.
+func (e *Engine) SetStateDir(dir string) {
+	e.stateDir = dir
 }
 
 // Open constructs an Engine using the Transport declared on node.
@@ -54,6 +63,33 @@ func (e *Engine) ensureFacts(ctx context.Context) (core.Facts, error) {
 	return e.facts, nil
 }
 
+func (e *Engine) statePath(nodeName string) (string, error) {
+	dir := e.stateDir
+	if dir == "" {
+		var err error
+		dir, err = DefaultStateDir()
+		if err != nil {
+			return "", err
+		}
+	}
+	return StatePath(dir, nodeName)
+}
+
+func persistMachineState(path, nodeName string, facts core.Facts, prev core.MachineState, applied map[string]core.ResourceState) error {
+	resources := make(map[string]core.ResourceState, len(prev.Resources)+len(applied))
+	maps.Copy(resources, prev.Resources)
+	maps.Copy(resources, applied)
+
+	st := core.MachineState{
+		Node:      nodeName,
+		RunID:     newRunID(),
+		UpdatedAt: time.Now().UTC(),
+		Facts:     facts,
+		Resources: resources,
+	}
+	return SaveState(path, st)
+}
+
 func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *Plan) (Plan, error) {
 	facts, err := e.ensureFacts(ctx)
 	if err != nil {
@@ -73,6 +109,27 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 		return Plan{}, err
 	}
 
+	statePath, err := e.statePath(node.Name)
+	if err != nil {
+		return Plan{}, err
+	}
+	prevMachine, _, err := LoadState(statePath)
+	if err != nil {
+		return Plan{}, err
+	}
+
+	declared := make(map[string]struct{}, len(sorted))
+	for _, item := range sorted {
+		declared[item.res.ID()] = struct{}{}
+	}
+	var orphans []string
+	for id := range prevMachine.Resources {
+		if _, ok := declared[id]; !ok {
+			orphans = append(orphans, id)
+		}
+	}
+	slices.Sort(orphans)
+
 	var prevByID map[string]core.Change
 	if preview != nil {
 		prevByID = make(map[string]core.Change, len(preview.Changes))
@@ -86,14 +143,21 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 		Facts:    facts,
 		Order:    make([]string, 0, len(sorted)),
 		Changes:  make([]core.Change, 0, len(sorted)),
+		Orphans:  orphans,
 		States:   make(map[string]core.ResourceState),
 	}
 
-	rc := core.ResourceContext{
-		Transport: e.tr,
-		Facts:     facts,
-	}
 	upstreamChanged := make(map[string]bool, len(sorted))
+
+	savePartial := func(runErr error) error {
+		if !apply || len(plan.States) == 0 {
+			return runErr
+		}
+		if saveErr := persistMachineState(statePath, node.Name, facts, prevMachine, plan.States); saveErr != nil {
+			return errors.Join(runErr, fmt.Errorf("save partial state: %w", saveErr))
+		}
+		return runErr
+	}
 
 	for _, item := range sorted {
 		id := item.res.ID()
@@ -103,6 +167,15 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 				hasUpstreamChange = true
 				break
 			}
+		}
+
+		rc := core.ResourceContext{
+			Transport: e.tr,
+			Facts:     facts,
+		}
+		if prev, ok := prevMachine.Resources[id]; ok {
+			prevCopy := prev
+			rc.PrevState = &prevCopy
 		}
 
 		ch, err := item.res.Check(ctx, rc)
@@ -116,7 +189,7 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 			}
 			plan.Order = append(plan.Order, id)
 			plan.Changes = append(plan.Changes, failCh)
-			return plan, fmt.Errorf("check %q: %w", id, err)
+			return plan, savePartial(fmt.Errorf("check %q: %w", id, err))
 		}
 		if ch.Action == "" {
 			ch.Action = core.ActionNoop
@@ -128,7 +201,7 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 
 		if apply && prevByID != nil {
 			if prev, ok := prevByID[id]; ok && !prev.Pending && prev.Action != ch.Action {
-				return plan, fmt.Errorf("state changed since plan for %s; run apply again", id)
+				return plan, savePartial(fmt.Errorf("state changed since plan for %s; run apply again", id))
 			}
 		}
 
@@ -143,7 +216,7 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 				ch.Error = err.Error()
 				plan.Order = append(plan.Order, id)
 				plan.Changes = append(plan.Changes, ch)
-				return plan, fmt.Errorf("apply %q: %w", id, err)
+				return plan, savePartial(fmt.Errorf("apply %q: %w", id, err))
 			}
 			if st.ID == "" {
 				st.ID = id
@@ -153,6 +226,9 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 			}
 			if st.Module == "" {
 				st.Module = item.module
+			}
+			if st.UpdatedAt.IsZero() {
+				st.UpdatedAt = time.Now().UTC()
 			}
 			plan.States[id] = st
 		}
@@ -168,6 +244,12 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 			plan.ChangedCnt++
 		} else {
 			plan.UnchangedCnt++
+		}
+	}
+
+	if apply {
+		if err := persistMachineState(statePath, node.Name, facts, prevMachine, plan.States); err != nil {
+			return plan, fmt.Errorf("save state: %w", err)
 		}
 	}
 

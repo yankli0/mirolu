@@ -3,8 +3,11 @@ package dnf
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	iofs "io/fs"
+	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -55,8 +58,19 @@ func (r Repo) Check(ctx context.Context, rc core.ResourceContext) (core.Change, 
 }
 
 func (r Repo) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
-	if err := rc.Transport.WriteFile(ctx, r.repoPath(), []byte(r.Content), repoFileMode, true); err != nil {
+	path := r.repoPath()
+	if err := rc.Transport.WriteFile(ctx, path, []byte(r.Content), repoFileMode, true); err != nil {
 		return core.ResourceState{}, err
 	}
-	return core.ResourceState{ID: r.ID(), Type: r.Type()}, nil
+	sum := sha256.Sum256([]byte(r.Content))
+	return core.ResourceState{
+		ID:   r.ID(),
+		Type: r.Type(),
+		Hash: "sha256:" + hex.EncodeToString(sum[:]),
+		Data: map[string]any{
+			"name": r.Name,
+			"path": path,
+		},
+		UpdatedAt: time.Now().UTC(),
+	}, nil
 }

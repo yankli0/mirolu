@@ -52,8 +52,12 @@ func TestPackagesInstallsOnlyMissingWithSudoWithoutRerunningRPM(t *testing.T) {
 	}
 
 	tr.Calls = nil
-	if _, err := res.Apply(t.Context(), rc, ch); err != nil {
+	st, err := res.Apply(t.Context(), rc, ch)
+	if err != nil {
 		t.Fatalf("Apply: %v", err)
+	}
+	if st.Hash == "" || st.UpdatedAt.IsZero() || st.Data["packages"] == nil {
+		t.Fatalf("expected populated ResourceState, got %+v", st)
 	}
 
 	if len(tr.Calls) != 1 {

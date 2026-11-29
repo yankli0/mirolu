@@ -28,8 +28,12 @@ func TestFileCreateNoopUpdateAndMode(t *testing.T) {
 		t.Fatalf("unexpected create change: %+v", ch)
 	}
 
-	if _, err := res.Apply(t.Context(), rc, ch); err != nil {
+	st, err := res.Apply(t.Context(), rc, ch)
+	if err != nil {
 		t.Fatalf("Apply(create): %v", err)
+	}
+	if st.Hash == "" || st.UpdatedAt.IsZero() || st.Data["path"] != "/etc/motd" {
+		t.Fatalf("expected populated ResourceState, got %+v", st)
 	}
 
 	// Noop when content and mode match.

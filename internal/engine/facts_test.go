@@ -191,6 +191,7 @@ func TestEngineFactsPropagationAndProbeOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
+	eng.SetStateDir(t.TempDir())
 
 	want := core.Facts{
 		Hostname: "fedora-box",
