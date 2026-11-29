@@ -50,6 +50,16 @@ type Needer interface {
 	Needs() []string
 }
 
+// Sudoer is an optional Resource hook reporting whether Apply requires sudo privileges.
+type Sudoer interface {
+	NeedsSudo() bool
+}
+
+// Sensitiver is an optional Resource hook reporting whether the resource handles sensitive data.
+type Sensitiver interface {
+	IsSensitive() bool
+}
+
 // ResourceProvider groups sub-resources under one namespace (e.g. "dnf" -> "dnf.repo", "dnf.packages").
 type ResourceProvider interface {
 	Namespace() string

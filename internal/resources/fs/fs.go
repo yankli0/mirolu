@@ -54,6 +54,12 @@ func decodeFile(raw map[string]any) (File, error) {
 				return File{}, fmt.Errorf("fs.file: sudo must be bool")
 			}
 			f.Sudo = b
+		case "sensitive":
+			b, ok := v.(bool)
+			if !ok {
+				return File{}, fmt.Errorf("fs.file: sensitive must be bool")
+			}
+			f.Sensitive = b
 		case "requires":
 			deps, err := parseStringSlice(v)
 			if err != nil {

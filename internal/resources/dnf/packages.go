@@ -32,6 +32,7 @@ func (p Packages) ID() string {
 }
 func (p Packages) Type() string       { return "dnf.packages" }
 func (p Packages) Requires() []string { return p.Deps }
+func (p Packages) NeedsSudo() bool    { return p.Sudo }
 
 func (p Packages) Provides() []string {
 	keys := make([]string, 0, len(p.Names))

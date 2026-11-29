@@ -102,6 +102,7 @@ func (c Config) ID() string         { return "git.config:" + c.Key }
 func (c Config) Type() string       { return "git.config" }
 func (c Config) Requires() []string { return c.Deps }
 func (c Config) Needs() []string    { return []string{core.PkgKey("git")} }
+func (c Config) NeedsSudo() bool    { return c.scope() == "system" }
 
 func (c Config) scope() string {
 	if c.Scope == "" {

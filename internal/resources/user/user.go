@@ -97,6 +97,7 @@ func (s Shell) ID() string {
 
 func (s Shell) Type() string       { return "user.shell" }
 func (s Shell) Requires() []string { return s.Deps }
+func (s Shell) NeedsSudo() bool    { return true }
 
 func (s Shell) Needs() []string {
 	pkg := s.Package

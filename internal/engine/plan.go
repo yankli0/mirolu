@@ -6,6 +6,7 @@ import "github.com/yankli0/mirolu/pkg/core"
 type Plan struct {
 	NodeName     string                        `json:"node_name"`
 	Facts        core.Facts                    `json:"-"`
+	NeedsSudo    bool                          `json:"-"`
 	Order        []string                      `json:"order"`
 	Changes      []core.Change                 `json:"changes"`
 	Orphans      []string                      `json:"orphans,omitempty"`

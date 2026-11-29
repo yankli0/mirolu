@@ -35,6 +35,47 @@ func Open(node core.Node) (*Engine, error) {
 // Close releases resources held by the underlying Transport.
 func (e *Engine) Close() error { return e.tr.Close() }
 
+const redactedErrorMsg = "[redacted sensitive error]"
+
+// HasSudoResources reports whether any declared resource on node requires sudo.
+func (e *Engine) HasSudoResources(ctx context.Context, node core.Node) (bool, error) {
+	facts, err := e.ensureFacts(ctx)
+	if err != nil {
+		return false, fmt.Errorf("probe facts: %w", err)
+	}
+	node.Facts = facts
+	for _, mod := range node.Modules {
+		if slices.ContainsFunc(mod.Build(node), resourceNeedsSudo) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func resourceNeedsSudo(res core.Resource) bool {
+	s, ok := res.(core.Sudoer)
+	return ok && s.NeedsSudo()
+}
+
+func resourceIsSensitive(res core.Resource) bool {
+	s, ok := res.(core.Sensitiver)
+	return ok && s.IsSensitive()
+}
+
+func redactChange(ch *core.Change) {
+	ch.Sensitive = true
+	ch.Before = ""
+	ch.After = ""
+	if ch.Error != "" {
+		ch.Error = redactedErrorMsg
+	}
+}
+
+func redactState(st *core.ResourceState) {
+	st.Hash = ""
+	st.Data = nil
+}
+
 // Plan runs a read-only Check pass across all node resources.
 func (e *Engine) Plan(ctx context.Context, node core.Node) (Plan, error) {
 	return e.run(ctx, node, false, nil)
@@ -178,6 +219,8 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 			rc.PrevState = &prevCopy
 		}
 
+		resSensitive := resourceIsSensitive(item.res)
+
 		ch, err := item.res.Check(ctx, rc)
 		if err != nil {
 			failCh := core.Change{
@@ -185,11 +228,17 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 				Module:     item.module,
 				Type:       item.res.Type(),
 				Action:     core.ActionFailed,
+				Sensitive:  resSensitive,
 				Error:      err.Error(),
+			}
+			checkErr := fmt.Errorf("check %q: %w", id, err)
+			if resSensitive {
+				redactChange(&failCh)
+				checkErr = fmt.Errorf("check %q: %s", id, redactedErrorMsg)
 			}
 			plan.Order = append(plan.Order, id)
 			plan.Changes = append(plan.Changes, failCh)
-			return plan, savePartial(fmt.Errorf("check %q: %w", id, err))
+			return plan, savePartial(checkErr)
 		}
 		if ch.Action == "" {
 			ch.Action = core.ActionNoop
@@ -208,15 +257,31 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 		ch.ResourceID = id
 		ch.Module = item.module
 		ch.Type = item.res.Type()
+		if resSensitive {
+			ch.Sensitive = true
+		}
+		rawCh := ch
+		if ch.Sensitive {
+			redactChange(&ch)
+		}
+
+		if ch.Action.IsChange() && resourceNeedsSudo(item.res) {
+			plan.NeedsSudo = true
+		}
 
 		if apply && ch.Action.IsChange() {
-			st, err := item.res.Apply(ctx, rc, ch)
+			st, err := item.res.Apply(ctx, rc, rawCh)
 			if err != nil {
 				ch.Action = core.ActionFailed
 				ch.Error = err.Error()
+				applyErr := fmt.Errorf("apply %q: %w", id, err)
+				if ch.Sensitive {
+					redactChange(&ch)
+					applyErr = fmt.Errorf("apply %q: %s", id, redactedErrorMsg)
+				}
 				plan.Order = append(plan.Order, id)
 				plan.Changes = append(plan.Changes, ch)
-				return plan, savePartial(fmt.Errorf("apply %q: %w", id, err))
+				return plan, savePartial(applyErr)
 			}
 			if st.ID == "" {
 				st.ID = id
@@ -229,6 +294,9 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 			}
 			if st.UpdatedAt.IsZero() {
 				st.UpdatedAt = time.Now().UTC()
+			}
+			if ch.Sensitive {
+				redactState(&st)
 			}
 			plan.States[id] = st
 		}

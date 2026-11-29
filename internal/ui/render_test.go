@@ -227,3 +227,35 @@ func TestRenderStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderPlanSensitiveCanaryNeverLeaks(t *testing.T) {
+	const canary = "CANARY_MIROLU_991"
+	plan := engine.Plan{
+		NodeName: "demo",
+		Order:    []string{"fs.file:/etc/secret.conf"},
+		Changes: []core.Change{
+			{
+				ResourceID: "fs.file:/etc/secret.conf",
+				Module:     "secrets",
+				Type:       "fs.file",
+				Action:     core.ActionUpdate,
+				Summary:    "update /etc/secret.conf",
+				Before:     "old=" + canary,
+				After:      "new=" + canary,
+				Sensitive:  true,
+			},
+		},
+		ChangedCnt: 1,
+	}
+
+	var buf bytes.Buffer
+	if err := ui.RenderPlan(&buf, plan, true); err != nil {
+		t.Fatalf("RenderPlan: %v", err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte(canary)) {
+		t.Fatalf("canary leaked in UI output:\n%s", buf.String())
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("(sensitive diff redacted)")) {
+		t.Fatalf("expected redaction notice in UI output:\n%s", buf.String())
+	}
+}

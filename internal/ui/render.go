@@ -73,6 +73,12 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	}
 
 	for _, ch := range diffs {
+		if ch.Sensitive {
+			if _, err := fmt.Fprintf(w, "--- %s\n(sensitive diff redacted)\n", ch.ResourceID); err != nil {
+				return err
+			}
+			continue
+		}
 		if ch.Before == ch.After {
 			continue
 		}

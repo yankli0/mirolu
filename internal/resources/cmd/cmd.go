@@ -96,6 +96,7 @@ type Run struct {
 func (c Run) ID() string         { return "cmd.run:" + c.Name }
 func (c Run) Type() string       { return "cmd.run" }
 func (c Run) Requires() []string { return c.Deps }
+func (c Run) NeedsSudo() bool    { return c.Sudo }
 
 func (c Run) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	if strings.TrimSpace(c.CheckScript) == "" {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -43,6 +44,30 @@ func newApplyCmd() *cobra.Command {
 					return nil
 				}
 				preview = &p
+			}
+
+			if !dryRun {
+				var needsSudo bool
+				if preview != nil {
+					needsSudo = preview.NeedsSudo
+				} else {
+					needsSudo, err = eng.HasSudoResources(cmd.Context(), node)
+					if err != nil {
+						return err
+					}
+				}
+				if err := preAuthSudo(
+					cmd.Context(),
+					cmd.InOrStdin(),
+					cmd.OutOrStdout(),
+					cmd.ErrOrStderr(),
+					needsSudo,
+					isTTY(cmd.InOrStdin()),
+					os.Geteuid(),
+					runSudoValidate,
+				); err != nil {
+					return err
+				}
 			}
 
 			var plan engine.Plan

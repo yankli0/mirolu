@@ -75,6 +75,7 @@ type Hostname struct {
 func (h Hostname) ID() string         { return "system.hostname:" + h.Name }
 func (h Hostname) Type() string       { return "system.hostname" }
 func (h Hostname) Requires() []string { return h.Deps }
+func (h Hostname) NeedsSudo() bool    { return true }
 
 func (h Hostname) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	out, err := rc.Transport.Run(ctx, core.Cmd{Name: "hostnamectl", Args: []string{"--static"}})

@@ -14,17 +14,20 @@ import (
 
 // File manages a regular file's contents and mode via Transport.
 type File struct {
-	Path    string
-	Content []byte
-	Mode    iofs.FileMode
-	Sudo    bool
-	Deps    []string
+	Path      string
+	Content   []byte
+	Mode      iofs.FileMode
+	Sudo      bool
+	Sensitive bool
+	Deps      []string
 }
 
 func (f File) ID() string         { return "fs.file:" + f.Path }
 func (f File) Type() string       { return "fs.file" }
 func (f File) Requires() []string { return f.Deps }
 func (f File) Provides() []string { return []string{core.PathKey(f.Path)} }
+func (f File) NeedsSudo() bool    { return f.Sudo }
+func (f File) IsSensitive() bool  { return f.Sensitive }
 
 func (f File) mode() iofs.FileMode {
 	if f.Mode == 0 {
@@ -40,9 +43,10 @@ func (f File) Check(ctx context.Context, rc core.ResourceContext) (core.Change, 
 	}
 	if !info.Exists {
 		return core.Change{
-			Action:  core.ActionCreate,
-			Summary: fmt.Sprintf("create %s (%04o)", f.Path, f.mode()),
-			After:   string(f.Content),
+			Action:    core.ActionCreate,
+			Summary:   fmt.Sprintf("create %s (%04o)", f.Path, f.mode()),
+			After:     string(f.Content),
+			Sensitive: f.Sensitive,
 		}, nil
 	}
 
@@ -51,13 +55,14 @@ func (f File) Check(ctx context.Context, rc core.ResourceContext) (core.Change, 
 		return core.Change{}, err
 	}
 	if bytes.Equal(existing, f.Content) && info.Mode.Perm() == f.mode() {
-		return core.Change{Action: core.ActionNoop}, nil
+		return core.Change{Action: core.ActionNoop, Sensitive: f.Sensitive}, nil
 	}
 	return core.Change{
-		Action:  core.ActionUpdate,
-		Summary: "update " + f.Path,
-		Before:  string(existing),
-		After:   string(f.Content),
+		Action:    core.ActionUpdate,
+		Summary:   "update " + f.Path,
+		Before:    string(existing),
+		After:     string(f.Content),
+		Sensitive: f.Sensitive,
 	}, nil
 }
 

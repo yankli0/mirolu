@@ -22,6 +22,7 @@ type Symlink struct {
 func (s Symlink) ID() string         { return "fs.symlink:" + s.Link }
 func (s Symlink) Type() string       { return "fs.symlink" }
 func (s Symlink) Requires() []string { return s.Deps }
+func (s Symlink) NeedsSudo() bool    { return s.Sudo }
 
 func (s Symlink) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	info, err := rc.Transport.Stat(ctx, s.Link, s.Sudo)
