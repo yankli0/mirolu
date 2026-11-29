@@ -21,6 +21,7 @@ type File struct {
 func (f File) ID() string         { return "fs.file:" + f.Path }
 func (f File) Type() string       { return "fs.file" }
 func (f File) Requires() []string { return f.Deps }
+func (f File) Provides() []string { return []string{core.PathKey(f.Path)} }
 
 func (f File) mode() iofs.FileMode {
 	if f.Mode == 0 {

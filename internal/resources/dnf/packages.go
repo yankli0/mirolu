@@ -25,6 +25,14 @@ func (p Packages) ID() string {
 func (p Packages) Type() string       { return "dnf.packages" }
 func (p Packages) Requires() []string { return p.Deps }
 
+func (p Packages) Provides() []string {
+	keys := make([]string, 0, len(p.Names))
+	for _, name := range p.Names {
+		keys = append(keys, core.PkgKey(name))
+	}
+	return keys
+}
+
 func (p Packages) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	missing, err := missingPackages(ctx, rc.Transport, p.Names)
 	if err != nil {

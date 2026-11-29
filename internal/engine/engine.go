@@ -26,15 +26,20 @@ func (e *Engine) Close() error { return e.tr.Close() }
 
 // Plan runs a read-only Check pass across all node resources.
 func (e *Engine) Plan(ctx context.Context, node core.Node) (Plan, error) {
-	return e.run(ctx, node, false)
+	return e.run(ctx, node, false, nil)
 }
 
 // Apply converges all node resources unless dryRun is true.
 func (e *Engine) Apply(ctx context.Context, node core.Node, dryRun bool) (Plan, error) {
-	return e.run(ctx, node, !dryRun)
+	return e.run(ctx, node, !dryRun, nil)
 }
 
-func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, error) {
+// ApplyWithPreview converges all node resources after verifying non-Pending actions still match preview.
+func (e *Engine) ApplyWithPreview(ctx context.Context, node core.Node, preview Plan) (Plan, error) {
+	return e.run(ctx, node, true, &preview)
+}
+
+func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *Plan) (Plan, error) {
 	var items []entry
 	for _, mod := range node.Modules {
 		for _, res := range mod.Build(node) {
@@ -42,9 +47,17 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, err
 		}
 	}
 
-	sorted, err := sortEntries(items)
+	sorted, preds, err := sortEntries(items)
 	if err != nil {
 		return Plan{}, err
+	}
+
+	var prevByID map[string]core.Change
+	if preview != nil {
+		prevByID = make(map[string]core.Change, len(preview.Changes))
+		for _, ch := range preview.Changes {
+			prevByID[ch.ResourceID] = ch
+		}
 	}
 
 	plan := Plan{
@@ -55,19 +68,56 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, err
 	}
 
 	rc := core.ResourceContext{Transport: e.tr}
+	upstreamChanged := make(map[string]bool, len(sorted))
 
 	for _, item := range sorted {
 		id := item.res.ID()
+		hasUpstreamChange := false
+		for _, p := range preds[id] {
+			if upstreamChanged[p] {
+				hasUpstreamChange = true
+				break
+			}
+		}
+
 		ch, err := item.res.Check(ctx, rc)
 		if err != nil {
+			failCh := core.Change{
+				ResourceID: id,
+				Module:     item.module,
+				Type:       item.res.Type(),
+				Action:     core.ActionFailed,
+				Error:      err.Error(),
+			}
+			plan.Order = append(plan.Order, id)
+			plan.Changes = append(plan.Changes, failCh)
 			return plan, fmt.Errorf("check %q: %w", id, err)
 		}
 		if ch.Action == "" {
 			ch.Action = core.ActionNoop
 		}
+
+		if !apply && hasUpstreamChange {
+			ch.Pending = true
+		}
+
+		if apply && prevByID != nil {
+			if prev, ok := prevByID[id]; ok && !prev.Pending && prev.Action != ch.Action {
+				return plan, fmt.Errorf("state changed since plan for %s; run apply again", id)
+			}
+		}
+
+		ch.ResourceID = id
+		ch.Module = item.module
+		ch.Type = item.res.Type()
+
 		if apply && ch.Action.IsChange() {
 			st, err := item.res.Apply(ctx, rc, ch)
 			if err != nil {
+				ch.Action = core.ActionFailed
+				ch.Error = err.Error()
+				plan.Order = append(plan.Order, id)
+				plan.Changes = append(plan.Changes, ch)
 				return plan, fmt.Errorf("apply %q: %w", id, err)
 			}
 			if st.ID == "" {
@@ -82,9 +132,10 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, err
 			plan.States[id] = st
 		}
 
-		ch.ResourceID = id
-		ch.Module = item.module
-		ch.Type = item.res.Type()
+		if ch.Action.IsChange() || hasUpstreamChange {
+			upstreamChanged[id] = true
+		}
+
 		plan.Order = append(plan.Order, id)
 		plan.Changes = append(plan.Changes, ch)
 

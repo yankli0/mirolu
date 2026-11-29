@@ -19,6 +19,7 @@ type Repo struct {
 func (r Repo) ID() string         { return "dnf.repo:" + r.Name }
 func (r Repo) Type() string       { return "dnf.repo" }
 func (r Repo) Requires() []string { return r.Deps }
+func (r Repo) Provides() []string { return []string{core.RepoKey(r.Name)} }
 
 func (r Repo) repoPath() string { return "/etc/yum.repos.d/" + r.Name + ".repo" }
 

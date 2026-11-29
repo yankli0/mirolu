@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,25 +13,38 @@ import (
 )
 
 type mockResource struct {
-	id      string
-	typ     string
-	reqs    []string
-	action  core.Action
-	applied *int
-	hash    string
+	id       string
+	typ      string
+	reqs     []string
+	provides []string
+	needs    []string
+	action   core.Action
+	actionFn func() core.Action
+	applyErr error
+	applied  *int
+	hash     string
 }
 
 func (m mockResource) ID() string         { return m.id }
 func (m mockResource) Type() string       { return m.typ }
 func (m mockResource) Requires() []string { return m.reqs }
+func (m mockResource) Provides() []string { return m.provides }
+func (m mockResource) Needs() []string    { return m.needs }
 
 func (m mockResource) Check(_ context.Context, _ core.ResourceContext) (core.Change, error) {
-	return core.Change{Action: m.action, Summary: "check " + m.id}, nil
+	act := m.action
+	if m.actionFn != nil {
+		act = m.actionFn()
+	}
+	return core.Change{Action: act, Summary: "check " + m.id}, nil
 }
 
 func (m mockResource) Apply(_ context.Context, _ core.ResourceContext, _ core.Change) (core.ResourceState, error) {
 	if m.applied != nil {
 		*m.applied++
+	}
+	if m.applyErr != nil {
+		return core.ResourceState{}, m.applyErr
 	}
 	return core.ResourceState{ID: m.id, Type: m.typ, Hash: m.hash}, nil
 }
@@ -171,5 +185,161 @@ func TestEnginePlanVsApply(t *testing.T) {
 	}
 	if _, ok := res.States["b"]; ok {
 		t.Fatal("unchanged resource should not have applied state entry")
+	}
+}
+
+func TestEngineAutoDepsAndCycle(t *testing.T) {
+	node := core.Node{
+		Name:      "test-node",
+		Transport: fake.New(),
+		Modules: []core.Module{
+			{
+				Name: "m",
+				Build: func(core.Node) []core.Resource {
+					return []core.Resource{
+						// Lexically first ("a"), but needs pkg:git provided by "z" (and an unmatched pkg:base).
+						mockResource{
+							id:       "a-config",
+							typ:      "git.config",
+							needs:    []string{core.PkgKey("git"), core.PkgKey("base")},
+							provides: []string{core.PathKey("/home/demo/.gitconfig")},
+							action:   core.ActionUpdate,
+						},
+						// Self-providing + self-needing must skip self-edge cleanly.
+						mockResource{
+							id:       "z-pkgs",
+							typ:      "dnf.packages",
+							provides: []string{core.PkgKey("git")},
+							needs:    []string{core.PkgKey("git")},
+							action:   core.ActionCreate,
+						},
+					}
+				},
+			},
+		},
+	}
+
+	eng, err := engine.Open(node)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	plan, err := eng.Plan(t.Context(), node)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	want := []string{"z-pkgs", "a-config"}
+	if !slices.Equal(plan.Order, want) {
+		t.Fatalf("Order = %v, want %v", plan.Order, want)
+	}
+	if plan.Changes[0].Pending {
+		t.Fatal("upstream provider should not be Pending")
+	}
+	if !plan.Changes[1].Pending {
+		t.Fatal("downstream needer should be Pending when provider changes")
+	}
+
+	// Auto-dep cycle detection.
+	cycleNode := core.Node{
+		Name:      "cycle",
+		Transport: fake.New(),
+		Modules: []core.Module{
+			{
+				Name: "m",
+				Build: func(core.Node) []core.Resource {
+					return []core.Resource{
+						mockResource{id: "r1", typ: "t", provides: []string{"k1"}, needs: []string{"k2"}},
+						mockResource{id: "r2", typ: "t", provides: []string{"k2"}, needs: []string{"k1"}},
+					}
+				},
+			},
+		},
+	}
+	eng2, _ := engine.Open(cycleNode)
+	if _, err := eng2.Plan(t.Context(), cycleNode); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatalf("expected auto-dep cycle error, got %v", err)
+	}
+}
+
+func TestEnginePreviewGuard(t *testing.T) {
+	actA := core.ActionCreate
+	actB := core.ActionUpdate
+	node := core.Node{
+		Name:      "test-node",
+		Transport: fake.New(),
+		Modules: []core.Module{
+			{
+				Name: "m",
+				Build: func(core.Node) []core.Resource {
+					return []core.Resource{
+						mockResource{id: "a", typ: "t", actionFn: func() core.Action { return actA }},
+						mockResource{id: "b", typ: "t", reqs: []string{"a"}, actionFn: func() core.Action { return actB }},
+					}
+				},
+			},
+		},
+	}
+
+	eng, err := engine.Open(node)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	preview, err := eng.Plan(t.Context(), node)
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+
+	// Downstream pending resource "b" changing action is allowed.
+	actB = core.ActionNoop
+	if _, err := eng.ApplyWithPreview(t.Context(), node, preview); err != nil {
+		t.Fatalf("ApplyWithPreview should allow pending drift: %v", err)
+	}
+
+	// Non-pending resource "a" changing action must abort.
+	actA = core.ActionUpdate
+	_, err = eng.ApplyWithPreview(t.Context(), node, preview)
+	if err == nil || !strings.Contains(err.Error(), "state changed since plan for a; run apply again") {
+		t.Fatalf("expected preview drift error, got %v", err)
+	}
+}
+
+func TestEnginePartialFailure(t *testing.T) {
+	boom := errors.New("disk full")
+	var appliedC int
+	node := core.Node{
+		Name:      "test-node",
+		Transport: fake.New(),
+		Modules: []core.Module{
+			{
+				Name: "m",
+				Build: func(core.Node) []core.Resource {
+					return []core.Resource{
+						mockResource{id: "a", typ: "t", action: core.ActionCreate, hash: "sha256:a"},
+						mockResource{id: "b", typ: "t", reqs: []string{"a"}, action: core.ActionUpdate, applyErr: boom},
+						mockResource{id: "c", typ: "t", reqs: []string{"b"}, action: core.ActionCreate, applied: &appliedC},
+					}
+				},
+			},
+		},
+	}
+
+	eng, err := engine.Open(node)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	plan, err := eng.Apply(t.Context(), node, false)
+	if !errors.Is(err, boom) {
+		t.Fatalf("expected boom error, got %v", err)
+	}
+	if appliedC != 0 {
+		t.Fatalf("resource after failure must not run, appliedC=%d", appliedC)
+	}
+	if len(plan.Changes) != 2 {
+		t.Fatalf("expected 2 partial changes (a succeeded, b failed), got %d", len(plan.Changes))
+	}
+	if plan.Changes[1].Action != core.ActionFailed || plan.Changes[1].Error != "disk full" {
+		t.Fatalf("unexpected failed change: %+v", plan.Changes[1])
+	}
+	if _, ok := plan.States["a"]; !ok {
+		t.Fatal("expected succeeded resource a to be present in partial States")
 	}
 }

@@ -18,15 +18,29 @@ import (
 func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	var rows [][]string
 	var diffs []core.Change
+	hasPending := false
 
 	for _, ch := range plan.Changes {
-		if ch.Action.IsChange() {
+		if ch.Action.IsChange() && ch.Action != core.ActionFailed {
 			diffs = append(diffs, ch)
 		}
 		if !verbose && !ch.Action.IsChange() {
 			continue
 		}
-		rows = append(rows, []string{string(ch.Action), ch.ResourceID, ch.Module, ch.Type, ch.Summary})
+		action := string(ch.Action)
+		if ch.Pending {
+			action += "*"
+			hasPending = true
+		}
+		details := ch.Summary
+		if ch.Error != "" {
+			if details == "" {
+				details = ch.Error
+			} else {
+				details = details + ": " + ch.Error
+			}
+		}
+		rows = append(rows, []string{action, ch.ResourceID, ch.Module, ch.Type, details})
 	}
 
 	if len(rows) == 0 {
@@ -63,6 +77,12 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 		name := strings.TrimPrefix(ch.ResourceID, "/")
 		diff := udiff.Unified("a/"+name, "b/"+name, ch.Before, ch.After)
 		if _, err := fmt.Fprintf(w, "--- %s\n%s", ch.ResourceID, diff); err != nil {
+			return err
+		}
+	}
+
+	if hasPending {
+		if _, err := fmt.Fprintln(w, "* depends on earlier changes; may differ after apply"); err != nil {
 			return err
 		}
 	}

@@ -99,3 +99,52 @@ func TestRenderPlanGolden(t *testing.T) {
 		assertGolden(t, "plan.json.golden", buf.Bytes())
 	})
 }
+
+func TestRenderPendingAndPartialFailure(t *testing.T) {
+	plan := engine.Plan{
+		NodeName: "demo",
+		Order:    []string{"dnf.packages:git", "cmd.run:git-user", "fs.file:/etc/motd"},
+		Changes: []core.Change{
+			{
+				ResourceID: "dnf.packages:git",
+				Module:     "dev",
+				Type:       "dnf.packages",
+				Action:     core.ActionCreate,
+				Summary:    "install git",
+			},
+			{
+				ResourceID: "cmd.run:git-user",
+				Module:     "dev",
+				Type:       "cmd.run",
+				Action:     core.ActionUpdate,
+				Summary:    "run git-user",
+				Pending:    true,
+			},
+			{
+				ResourceID: "fs.file:/etc/motd",
+				Module:     "baseos",
+				Type:       "fs.file",
+				Action:     core.ActionFailed,
+				Summary:    "update /etc/motd",
+				Error:      "permission denied",
+			},
+		},
+		ChangedCnt: 2,
+	}
+
+	var buf bytes.Buffer
+	if err := ui.RenderPlan(&buf, plan, false); err != nil {
+		t.Fatalf("RenderPlan: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"update*",
+		"* depends on earlier changes; may differ after apply",
+		"failed",
+		"permission denied",
+	} {
+		if !bytes.Contains(buf.Bytes(), []byte(want)) {
+			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+}
