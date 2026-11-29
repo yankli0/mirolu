@@ -14,6 +14,10 @@ import (
 	"github.com/yankli0/mirolu/internal/resources/cmd"
 	"github.com/yankli0/mirolu/internal/resources/dnf"
 	"github.com/yankli0/mirolu/internal/resources/fs"
+	"github.com/yankli0/mirolu/internal/resources/git"
+	"github.com/yankli0/mirolu/internal/resources/mise"
+	"github.com/yankli0/mirolu/internal/resources/system"
+	"github.com/yankli0/mirolu/internal/resources/user"
 	"github.com/yankli0/mirolu/internal/transports/local"
 	"github.com/yankli0/mirolu/internal/ui"
 	"github.com/yankli0/mirolu/inventory"
@@ -44,6 +48,10 @@ func DefaultRegistry() (*registry.Registry, error) {
 		cmd.Provider{},
 		fs.Provider{},
 		dnf.Provider{},
+		git.Provider{},
+		mise.Provider{},
+		user.Provider{},
+		system.Provider{},
 	} {
 		if err := reg.RegisterResource(p); err != nil {
 			return nil, err
