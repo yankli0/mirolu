@@ -51,6 +51,7 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, err
 		NodeName: node.Name,
 		Order:    make([]string, 0, len(sorted)),
 		Changes:  make([]core.Change, 0, len(sorted)),
+		States:   make(map[string]core.ResourceState),
 	}
 
 	rc := core.ResourceContext{Transport: e.tr}
@@ -65,9 +66,20 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool) (Plan, err
 			ch.Action = core.ActionNoop
 		}
 		if apply && ch.Action.IsChange() {
-			if _, err := item.res.Apply(ctx, rc, ch); err != nil {
+			st, err := item.res.Apply(ctx, rc, ch)
+			if err != nil {
 				return plan, fmt.Errorf("apply %q: %w", id, err)
 			}
+			if st.ID == "" {
+				st.ID = id
+			}
+			if st.Type == "" {
+				st.Type = item.res.Type()
+			}
+			if st.Module == "" {
+				st.Module = item.module
+			}
+			plan.States[id] = st
 		}
 
 		ch.ResourceID = id
