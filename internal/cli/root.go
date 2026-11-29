@@ -2,7 +2,10 @@
 package cli
 
 import (
+	"errors"
+	"fmt"
 	"io"
+	"os"
 
 	"github.com/spf13/cobra"
 
@@ -16,6 +19,20 @@ import (
 	"github.com/yankli0/mirolu/inventory"
 	"github.com/yankli0/mirolu/pkg/core"
 )
+
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e exitError) Error() string {
+	if e.err != nil {
+		return e.err.Error()
+	}
+	return fmt.Sprintf("exit status %d", e.code)
+}
+
+func (e exitError) Unwrap() error { return e.err }
 
 // DefaultRegistry returns a Registry populated with all built-in transports and resource providers.
 func DefaultRegistry() (*registry.Registry, error) {
@@ -35,22 +52,34 @@ func DefaultRegistry() (*registry.Registry, error) {
 	return reg, nil
 }
 
-// Execute runs the root mirolu CLI command.
-func Execute(version, commit, date string) error {
+// Execute runs the root mirolu CLI command and returns the process exit code.
+func Execute(version, commit, date string) int {
 	if _, err := DefaultRegistry(); err != nil {
-		return err
+		_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
 	}
 	root := &cobra.Command{
-		Use:          "mirolu",
-		Short:        "Declarative personal infrastructure automation for Fedora Linux",
-		SilenceUsage: true,
+		Use:           "mirolu",
+		Short:         "Declarative personal infrastructure automation for Fedora Linux",
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 	root.AddCommand(
 		newVersionCmd(version, commit, date),
 		newPlanCmd(),
 		newApplyCmd(),
 	)
-	return root.Execute()
+	if err := root.Execute(); err != nil {
+		if exitErr, ok := errors.AsType[exitError](err); ok {
+			if exitErr.err != nil {
+				_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", exitErr.err)
+			}
+			return exitErr.code
+		}
+		_, _ = fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func openNode(name string) (core.Node, *engine.Engine, error) {

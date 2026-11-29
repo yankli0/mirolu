@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/yankli0/mirolu/pkg/core"
@@ -21,7 +22,7 @@ type Factory struct{}
 // Name returns the registry name for the local transport.
 func (Factory) Name() string { return "local" }
 
-// Open constructs a new LocalTransport.
+// Open constructs a new Transport.
 func (Factory) Open(_ context.Context, _ map[string]any) (core.Transport, error) {
 	return New(), nil
 }
@@ -66,13 +67,16 @@ func runCmd(ctx context.Context, cmd core.Cmd, stdin []byte) (core.CmdResult, er
 	return res, nil
 }
 
-// Stat inspects path without following symlinks.
-func (l *Transport) Stat(_ context.Context, path string, _ bool) (core.FileInfo, error) {
+// Stat inspects path without following symlinks, falling back to sudo stat/readlink on EACCES.
+func (l *Transport) Stat(ctx context.Context, path string, sudo bool) (core.FileInfo, error) {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return core.FileInfo{}, nil
 	}
 	if err != nil {
+		if sudo && errors.Is(err, fs.ErrPermission) && os.Geteuid() != 0 {
+			return l.sudoStat(ctx, path)
+		}
 		return core.FileInfo{}, err
 	}
 	fi := core.FileInfo{
@@ -83,16 +87,93 @@ func (l *Transport) Stat(_ context.Context, path string, _ bool) (core.FileInfo,
 	if fi.IsSymlink {
 		fi.LinkTarget, err = os.Readlink(path)
 		if err != nil {
+			if sudo && errors.Is(err, fs.ErrPermission) && os.Geteuid() != 0 {
+				res, rerr := l.Run(ctx, core.Cmd{Name: "readlink", Args: []string{"--", path}, Sudo: true})
+				if rerr != nil {
+					return core.FileInfo{}, fmt.Errorf("sudo readlink %q: %w", path, rerr)
+				}
+				fi.LinkTarget = strings.TrimSuffix(string(res.Stdout), "\n")
+				return fi, nil
+			}
 			return core.FileInfo{}, err
 		}
 	}
 	return fi, nil
 }
 
-// ReadFile reads the entire file at path.
-func (l *Transport) ReadFile(_ context.Context, path string, _ bool) ([]byte, error) {
+func (l *Transport) sudoStat(ctx context.Context, path string) (core.FileInfo, error) {
+	res, err := l.Run(ctx, core.Cmd{Name: "stat", Args: []string{"-c", "%f", "--", path}, Sudo: true})
+	if err != nil {
+		if strings.Contains(string(res.Stderr), "No such file or directory") {
+			return core.FileInfo{}, nil
+		}
+		return core.FileInfo{}, fmt.Errorf("sudo stat %q: %w (%s)", path, err, strings.TrimSpace(string(res.Stderr)))
+	}
+	fi, err := parseStatMode(string(res.Stdout))
+	if err != nil {
+		return core.FileInfo{}, fmt.Errorf("parse stat %q: %w", path, err)
+	}
+	if fi.IsSymlink {
+		rres, rerr := l.Run(ctx, core.Cmd{Name: "readlink", Args: []string{"--", path}, Sudo: true})
+		if rerr != nil {
+			return core.FileInfo{}, fmt.Errorf("sudo readlink %q: %w", path, rerr)
+		}
+		fi.LinkTarget = strings.TrimSuffix(string(rres.Stdout), "\n")
+	}
+	return fi, nil
+}
+
+func parseStatMode(hexMode string) (core.FileInfo, error) {
+	trimmed := strings.TrimSpace(hexMode)
+	raw, err := strconv.ParseUint(trimmed, 16, 32)
+	if err != nil {
+		return core.FileInfo{}, fmt.Errorf("invalid hex mode %q: %w", trimmed, err)
+	}
+	mode := fs.FileMode(raw & 0o777)
+	if raw&0o4000 != 0 {
+		mode |= fs.ModeSetuid
+	}
+	if raw&0o2000 != 0 {
+		mode |= fs.ModeSetgid
+	}
+	if raw&0o1000 != 0 {
+		mode |= fs.ModeSticky
+	}
+	isSymlink := false
+	switch raw & 0xf000 {
+	case 0xa000:
+		isSymlink = true
+		mode |= fs.ModeSymlink
+	case 0x4000:
+		mode |= fs.ModeDir
+	case 0x1000:
+		mode |= fs.ModeNamedPipe
+	case 0xc000:
+		mode |= fs.ModeSocket
+	case 0x2000:
+		mode |= fs.ModeDevice | fs.ModeCharDevice
+	case 0x6000:
+		mode |= fs.ModeDevice
+	}
+	return core.FileInfo{
+		Mode:      mode,
+		Exists:    true,
+		IsSymlink: isSymlink,
+	}, nil
+}
+
+// ReadFile reads the entire file at path, falling back to sudo cat on EACCES.
+func (l *Transport) ReadFile(ctx context.Context, path string, sudo bool) ([]byte, error) {
 	// #nosec G304 -- Transport.ReadFile intentionally reads managed paths.
-	return os.ReadFile(path)
+	data, err := os.ReadFile(path)
+	if err != nil && sudo && errors.Is(err, fs.ErrPermission) && os.Geteuid() != 0 {
+		res, rerr := l.Run(ctx, core.Cmd{Name: "cat", Args: []string{"--", path}, Sudo: true})
+		if rerr != nil {
+			return nil, fmt.Errorf("sudo cat %q: %w (%s)", path, rerr, strings.TrimSpace(string(res.Stderr)))
+		}
+		return res.Stdout, nil
+	}
+	return data, err
 }
 
 // WriteFile writes data atomically in the target directory and restores SELinux labels.
@@ -160,7 +241,9 @@ func (l *Transport) Symlink(ctx context.Context, target, link string, sudo bool)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	_ = os.Remove(link)
+	if err := os.Remove(link); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err := os.Symlink(target, link); err != nil {
 		return err
 	}

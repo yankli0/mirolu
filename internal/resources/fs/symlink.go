@@ -11,6 +11,7 @@ import (
 type Symlink struct {
 	Target string
 	Link   string
+	Force  bool
 	Sudo   bool
 	Deps   []string
 }
@@ -32,6 +33,9 @@ func (s Symlink) Check(ctx context.Context, rc core.ResourceContext) (core.Chang
 	}
 	if info.IsSymlink && info.LinkTarget == s.Target {
 		return core.Change{Action: core.ActionNoop}, nil
+	}
+	if !info.IsSymlink && !s.Force {
+		return core.Change{}, fmt.Errorf("fs.symlink %q: path exists and is not a symlink (set force=true to replace)", s.Link)
 	}
 	return core.Change{
 		Action:  core.ActionUpdate,

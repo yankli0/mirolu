@@ -53,3 +53,23 @@ func TestSymlinkCreateNoopUpdate(t *testing.T) {
 		t.Fatalf("expected updated link target /usr/bin/bash, got %q", tr.Files[res.Link].LinkTarget)
 	}
 }
+
+func TestSymlinkRefusesNonSymlinkUnlessForce(t *testing.T) {
+	tr := fake.New()
+	tr.Files["/home/demo/.zshrc"] = &fake.FakeFile{Data: []byte("regular"), Mode: 0o644}
+	rc := core.ResourceContext{Transport: tr}
+
+	res := fs.Symlink{Target: "/srv/zshrc", Link: "/home/demo/.zshrc"}
+	if _, err := res.Check(t.Context(), rc); err == nil {
+		t.Fatal("expected error replacing non-symlink when Force=false")
+	}
+
+	res.Force = true
+	ch, err := res.Check(t.Context(), rc)
+	if err != nil {
+		t.Fatalf("Check(Force=true): %v", err)
+	}
+	if ch.Action != core.ActionUpdate {
+		t.Fatalf("expected update when Force=true, got %+v", ch)
+	}
+}

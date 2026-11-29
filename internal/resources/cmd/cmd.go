@@ -56,8 +56,8 @@ func (Provider) Decode(subtype string, raw map[string]any) (core.Resource, error
 			return nil, fmt.Errorf("cmd.run: unknown field %q", k)
 		}
 	}
-	if r.Name == "" || r.RunScript == "" {
-		return nil, fmt.Errorf("cmd.run: name and run are required")
+	if r.Name == "" || strings.TrimSpace(r.CheckScript) == "" || r.RunScript == "" {
+		return nil, fmt.Errorf("cmd.run: name, check, and run are required")
 	}
 	return r, nil
 }
@@ -95,10 +95,15 @@ func (c Run) Type() string       { return "cmd.run" }
 func (c Run) Requires() []string { return c.Deps }
 
 func (c Run) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
-	if c.CheckScript != "" {
-		if _, err := rc.Transport.Run(ctx, core.Cmd{Name: "sh", Args: []string{"-c", c.CheckScript}}); err == nil {
-			return core.Change{Action: core.ActionNoop}, nil
-		}
+	if strings.TrimSpace(c.CheckScript) == "" {
+		return core.Change{}, fmt.Errorf("cmd.run %q: check script is required", c.Name)
+	}
+	out, err := rc.Transport.Run(ctx, core.Cmd{Name: "sh", Args: []string{"-c", c.CheckScript}})
+	if err == nil {
+		return core.Change{Action: core.ActionNoop}, nil
+	}
+	if out.ExitCode < 0 {
+		return core.Change{}, fmt.Errorf("cmd.run %q check: %w", c.Name, err)
 	}
 	return core.Change{Action: core.ActionUpdate, Summary: "run " + c.Name}, nil
 }

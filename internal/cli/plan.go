@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"os"
-
 	"github.com/spf13/cobra"
 )
 
@@ -23,13 +21,16 @@ func newPlanCmd() *cobra.Command {
 
 			plan, err := eng.Plan(cmd.Context(), node)
 			if err != nil {
+				if len(plan.Changes) > 0 {
+					_ = writePlan(cmd.OutOrStdout(), plan, asJSON, verbose)
+				}
 				return err
 			}
 			if err := writePlan(cmd.OutOrStdout(), plan, asJSON, verbose); err != nil {
 				return err
 			}
 			if exitCode && plan.HasChanges() {
-				os.Exit(plan.ExitCode())
+				return exitError{code: plan.ExitCode()}
 			}
 			return nil
 		},

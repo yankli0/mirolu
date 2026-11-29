@@ -29,7 +29,7 @@ func zshResources(node core.Node) []core.Resource {
 		cmd.Run{
 			Name:        "default-shell-zsh",
 			CheckScript: `grep -q "^$(id -un):.*/zsh$" /etc/passwd`,
-			RunScript:   `usermod -s /bin/zsh "$(id -un)"`,
+			RunScript:   `usermod -s /usr/bin/zsh "${SUDO_USER:-$(id -un)}"`,
 			Sudo:        true,
 			Deps:        []string{pkgs.ID()},
 		},

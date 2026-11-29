@@ -1,12 +1,16 @@
 package dnf
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"strings"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
+
+const installSummaryPrefix = "install "
 
 // Packages ensures a set of RPM packages is installed in one batched DNF5 transaction.
 type Packages struct {
@@ -43,17 +47,21 @@ func (p Packages) Check(ctx context.Context, rc core.ResourceContext) (core.Chan
 	}
 	return core.Change{
 		Action:  core.ActionCreate,
-		Summary: "install " + strings.Join(missing, ", "),
+		Summary: installSummaryPrefix + strings.Join(missing, ", "),
 	}, nil
 }
 
-func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
-	missing, err := missingPackages(ctx, rc.Transport, p.Names)
-	if err != nil {
-		return core.ResourceState{}, err
-	}
+func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, ch core.Change) (core.ResourceState, error) {
+	missing := missingFromChange(ch)
 	if len(missing) == 0 {
-		return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
+		var err error
+		missing, err = missingPackages(ctx, rc.Transport, p.Names)
+		if err != nil {
+			return core.ResourceState{}, err
+		}
+		if len(missing) == 0 {
+			return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
+		}
 	}
 
 	args := append([]string{"install", "-y", "--"}, missing...)
@@ -64,14 +72,51 @@ func (p Packages) Apply(ctx context.Context, rc core.ResourceContext, _ core.Cha
 	return core.ResourceState{ID: p.ID(), Type: p.Type()}, nil
 }
 
-func missingPackages(ctx context.Context, tr core.Transport, names []string) ([]string, error) {
-	var missing []string
-	for _, name := range names {
-		out, err := tr.Run(ctx, core.Cmd{Name: "rpm", Args: []string{"-q", "--", name}})
-		if err != nil && out.ExitCode < 0 {
-			return nil, fmt.Errorf("rpm -q %q: %w", name, err)
+func missingFromChange(ch core.Change) []string {
+	rest, ok := strings.CutPrefix(ch.Summary, installSummaryPrefix)
+	if !ok || strings.TrimSpace(rest) == "" {
+		return nil
+	}
+	parts := strings.Split(rest, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if pkg := strings.TrimSpace(part); pkg != "" {
+			out = append(out, pkg)
 		}
-		if err != nil || out.ExitCode != 0 {
+	}
+	return out
+}
+
+func missingPackages(ctx context.Context, tr core.Transport, names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	args := append([]string{"-q", "--whatprovides", "--"}, names...)
+	out, err := tr.Run(ctx, core.Cmd{Name: "rpm", Args: args})
+	if err == nil && out.ExitCode == 0 {
+		return nil, nil
+	}
+	if err != nil && out.ExitCode < 0 {
+		return nil, fmt.Errorf("rpm -q --whatprovides: %w", err)
+	}
+
+	missingSet := make(map[string]bool)
+	for _, stream := range [][]byte{out.Stdout, out.Stderr} {
+		sc := bufio.NewScanner(bytes.NewReader(stream))
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if pkg, ok := strings.CutPrefix(line, "no package provides "); ok {
+				missingSet[strings.TrimSpace(pkg)] = true
+			}
+		}
+	}
+	if len(missingSet) == 0 {
+		return nil, fmt.Errorf("rpm -q --whatprovides: %w (%s)", err, strings.TrimSpace(string(out.Stderr)))
+	}
+
+	missing := make([]string, 0, len(missingSet))
+	for _, name := range names {
+		if missingSet[name] {
 			missing = append(missing, name)
 		}
 	}

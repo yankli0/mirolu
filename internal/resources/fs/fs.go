@@ -86,6 +86,12 @@ func decodeSymlink(raw map[string]any) (Symlink, error) {
 				return Symlink{}, fmt.Errorf("fs.symlink: link must be string")
 			}
 			s.Link = str
+		case "force":
+			b, ok := v.(bool)
+			if !ok {
+				return Symlink{}, fmt.Errorf("fs.symlink: force must be bool")
+			}
+			s.Force = b
 		case "sudo":
 			b, ok := v.(bool)
 			if !ok {

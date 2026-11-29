@@ -1,0 +1,10 @@
+FROM quay.io/fedora/fedora:45
+
+RUN dnf install -y -- sudo shadow-utils \
+    && dnf clean all \
+    && useradd -m demo \
+    && printf 'demo ALL=(ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/demo \
+    && chmod 0440 /etc/sudoers.d/demo
+
+USER demo
+WORKDIR /home/demo

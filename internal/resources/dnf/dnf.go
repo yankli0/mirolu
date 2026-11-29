@@ -34,18 +34,12 @@ func decodeRepo(raw map[string]any) (Repo, error) {
 				return Repo{}, fmt.Errorf("dnf.repo: name must be string")
 			}
 			r.Name = s
-		case "url":
+		case "content":
 			s, ok := v.(string)
 			if !ok {
-				return Repo{}, fmt.Errorf("dnf.repo: url must be string")
+				return Repo{}, fmt.Errorf("dnf.repo: content must be string")
 			}
-			r.URL = s
-		case "sudo":
-			b, ok := v.(bool)
-			if !ok {
-				return Repo{}, fmt.Errorf("dnf.repo: sudo must be bool")
-			}
-			r.Sudo = b
+			r.Content = s
 		case "requires":
 			deps, err := parseStringSlice(v)
 			if err != nil {
@@ -56,8 +50,8 @@ func decodeRepo(raw map[string]any) (Repo, error) {
 			return Repo{}, fmt.Errorf("dnf.repo: unknown field %q", k)
 		}
 	}
-	if r.Name == "" {
-		return Repo{}, fmt.Errorf("dnf.repo: name is required")
+	if r.Name == "" || r.Content == "" {
+		return Repo{}, fmt.Errorf("dnf.repo: name and content are required")
 	}
 	return r, nil
 }

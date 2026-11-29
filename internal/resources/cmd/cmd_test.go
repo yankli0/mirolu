@@ -41,3 +41,19 @@ func TestCmdCheckAndApply(t *testing.T) {
 		t.Fatalf("expected sudo sh call, got %+v", last)
 	}
 }
+
+func TestCmdGuardrails(t *testing.T) {
+	tr := fake.New()
+	tr.Results["sh -c broken"] = core.CmdResult{ExitCode: -1}
+	rc := core.ResourceContext{Transport: tr}
+
+	emptyCheck := cmd.Run{Name: "no-check", RunScript: "echo hi"}
+	if _, err := emptyCheck.Check(t.Context(), rc); err == nil {
+		t.Fatal("expected error when CheckScript is empty")
+	}
+
+	execErr := cmd.Run{Name: "transport-err", CheckScript: "broken", RunScript: "true"}
+	if _, err := execErr.Check(t.Context(), rc); err == nil {
+		t.Fatal("expected error when check exits with code < 0")
+	}
+}
