@@ -48,54 +48,65 @@ linters:
 
         core-gostd-only:
           files:
-            - "**/internal/core/*.go"
-            - "**/internal/core/**/*.go"
+            - "**/pkg/core/*.go"
+            - "**/pkg/core/**/*.go"
           list-mode: strict
           allow:
             - "$gostd"
-            - "github.com/yankli0/mirolu/internal/core"
+            - "github.com/yankli0/mirolu/pkg/core"
 
         modules-pure:
           files:
-            - "**/internal/modules/*.go"
-            - "**/internal/modules/**/*.go"
+            - "**/modules/*.go"
+            - "**/modules/**/*.go"
           list-mode: lax
           deny:
             - pkg: "os/exec"
-              desc: "internal/modules must stay declarative; os/exec is forbidden"
+              desc: "modules must stay declarative; os/exec is forbidden"
             - pkg: "database/sql"
-              desc: "internal/modules must stay declarative; database/sql is forbidden"
+              desc: "modules must stay declarative; database/sql is forbidden"
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/modules may import only internal/core"
+              desc: "modules may import only pkg/core and pkg/tools"
             - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/modules may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/modules may import only internal/core"
+              desc: "modules may import only pkg/core and pkg/tools"
+            - pkg: "github.com/yankli0/mirolu/pkg/transport"
+              desc: "modules may import only pkg/core and pkg/tools"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "modules may import only pkg/core and pkg/tools"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "modules may import only pkg/core and pkg/tools"
+
+        tools-boundary:
+          files:
+            - "**/pkg/tools/*.go"
+            - "**/pkg/tools/**/*.go"
+            - "!**/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: "os/exec"
+              desc: "pkg/tools must execute commands via core.Transport, not os/exec"
+            - pkg: "github.com/yankli0/mirolu/internal/engine"
+              desc: "pkg/tools may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/pkg/transport"
+              desc: "pkg/tools may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "pkg/tools may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "pkg/tools may import only pkg/core"
 
         cmd-boundary:
           files:
             - "**/cmd/mirolu/*.go"
             - "**/cmd/mirolu/**/*.go"
+            - "**/internal/cli/*.go"
           list-mode: lax
           deny:
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "cmd/mirolu may not import internal/transport directly"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "cmd/mirolu may not import internal/driver directly"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "cmd/mirolu may not import internal/modules directly"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "cmd/mirolu may not import internal/slots directly"
+            - pkg: "github.com/yankli0/mirolu/pkg/transport"
+              desc: "cmd/cli may not import pkg/transport directly"
+            - pkg: "github.com/yankli0/mirolu/pkg/tools"
+              desc: "cmd/cli may not import pkg/tools directly"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "cmd/cli may not import modules directly"
 
         engine-boundary:
           files:
@@ -103,167 +114,61 @@ linters:
             - "**/internal/engine/**/*.go"
           list-mode: lax
           deny:
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/engine may import only core, transport, driver, ledger"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/engine may import only core, transport, driver, ledger"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/engine may import only core, transport, driver, ledger"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/engine may import only core, transport, driver, ledger"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/engine may import only core, transport, driver, ledger"
-
-        ledger-boundary:
-          files:
-            - "**/internal/ledger/*.go"
-            - "**/internal/ledger/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/ledger may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/ledger may import only internal/core"
+            - pkg: "github.com/yankli0/mirolu/pkg/transport"
+              desc: "internal/engine may import only pkg/core (and ledger later)"
+            - pkg: "github.com/yankli0/mirolu/pkg/tools"
+              desc: "internal/engine may import only pkg/core (and ledger later)"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/engine may import only pkg/core (and ledger later)"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/engine may import only pkg/core (and ledger later)"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "internal/engine may import only pkg/core (and ledger later)"
 
         transport-boundary:
           files:
-            - "**/internal/transport/*.go"
-            - "**/internal/transport/**/*.go"
+            - "**/pkg/transport/*.go"
+            - "**/pkg/transport/**/*.go"
           list-mode: lax
           deny:
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/transport may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/transport may import only internal/core"
+              desc: "pkg/transport may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/pkg/tools"
+              desc: "pkg/transport may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "pkg/transport may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "pkg/transport may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "pkg/transport may import only pkg/core"
 
-        driver-boundary:
+        inventory-boundary:
           files:
-            - "**/internal/driver/*.go"
-            - "**/internal/driver/**/*.go"
+            - "**/inventory/*.go"
+            - "**/inventory/**/*.go"
           list-mode: lax
           deny:
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/driver may import only core, transport, secret"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/driver may import only core, transport, secret"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/driver may import only core, transport, secret"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/driver may import only core, transport, secret"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/driver may import only core, transport, secret"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/driver may import only core, transport, secret"
-
-        secret-boundary:
-          files:
-            - "**/internal/secret/*.go"
-            - "**/internal/secret/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/secret may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/secret may import only internal/core"
-
-        slots-boundary:
-          files:
-            - "**/internal/slots/*.go"
-            - "**/internal/slots/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/slots may import only core and modules"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/slots may import only core and modules"
-
-        fleet-boundary:
-          files:
-            - "**/internal/fleet/*.go"
-            - "**/internal/fleet/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/fleet may import only core, modules, slots"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/fleet may import only core, modules, slots"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/fleet may import only core, modules, slots"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/fleet may import only core, modules, slots"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/fleet may import only core, modules, slots"
-            - pkg: "github.com/yankli0/mirolu/internal/ui"
-              desc: "internal/fleet may import only core, modules, slots"
+              desc: "inventory may import only pkg/core, pkg/transport, and modules"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "inventory may import only pkg/core, pkg/transport, and modules"
 
         ui-boundary:
           files:
-            - "**/internal/ui/*.go"
-            - "**/internal/ui/**/*.go"
+            - "**/internal/cli/ui/*.go"
+            - "**/internal/cli/ui/**/*.go"
           list-mode: lax
           deny:
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/transport"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/driver"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/secret"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/modules"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/slots"
-              desc: "internal/ui may import only internal/core"
-            - pkg: "github.com/yankli0/mirolu/internal/fleet"
-              desc: "internal/ui may import only internal/core"
+              desc: "internal/cli/ui may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/pkg/transport"
+              desc: "internal/cli/ui may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/pkg/tools"
+              desc: "internal/cli/ui may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/cli/ui may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/cli/ui may import only pkg/core"
 
     forbidigo:
       analyze-types: true
@@ -301,7 +206,7 @@ linters:
       - std-error-handling
       - common-false-positives
     rules:
-      - path: '^(cmd/mirolu|internal/ui)/'
+      - path: '^(cmd/mirolu|internal/cli)/'
         linters:
           - forbidigo
         text: 'fmt\.Print'

@@ -2,3 +2,64 @@
 go = "1.27.4"
 golangci-lint = "2.15.0"
 gitleaks = "8.30.1"
+
+[tasks.build]
+description = "Build static CGO_ENABLED=0 mirolu binary"
+run = """
+VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+CGO_ENABLED=0 go build -trimpath \
+  -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" \
+  -o bin/mirolu ./cmd/mirolu
+"""
+
+[tasks.install]
+description = "Build and install mirolu to ~/.local/bin (or INSTALL_DIR)"
+depends = ["build"]
+run = """
+INSTALL_DIR="${INSTALL_DIR:-${HOME}/.local/bin}"
+install -Dm755 bin/mirolu "${INSTALL_DIR}/mirolu"
+"${INSTALL_DIR}/mirolu" version
+"""
+
+[tasks.fmt]
+description = "Format Go code"
+run = "golangci-lint fmt ./..."
+
+[tasks.lint]
+description = "Run golangci-lint"
+run = "golangci-lint run ./..."
+
+[tasks.test]
+description = "Run Go tests with race detector"
+run = "go test -race -count=1 ./..."
+
+[tasks.secret-scan]
+description = "Scan workspace and git history with gitleaks"
+run = """
+gitleaks dir --config .gitleaks.toml --redact .
+if git rev-parse --verify HEAD >/dev/null 2>&1; then
+  gitleaks git --config .gitleaks.toml --redact .
+fi
+"""
+
+[tasks.verify]
+description = "Run lint, test, build, and secret-scan"
+depends = ["lint", "test", "build", "secret-scan"]
+
+[tasks.demo]
+description = "Run live Fedora 45 Podman demo (plan -> apply -> plan)"
+depends = ["build"]
+run = """
+podman run --rm -v "$PWD/bin/mirolu:/usr/local/bin/mirolu:ro,Z" quay.io/fedora/fedora:45 \
+  sh -c 'mirolu plan --node demo && mirolu apply --node demo --yes && mirolu plan --node demo --exit-code'
+"""
+
+[tasks.install-hooks]
+description = "Configure repository git hooks"
+run = "git config core.hooksPath .githooks"
+
+[tasks.clean]
+description = "Remove built binaries"
+run = "rm -rf bin"
