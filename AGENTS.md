@@ -1,54 +1,53 @@
 # AGENTS.md — Mirolu Engineering & Agent Guidelines
 
-## 1. Overview & Four Core Concepts
+## 1. What Mirolu Is
 
-Mirolu is a single-binary personal infrastructure automation framework written in **Go 1.27.4** for a three-node Fedora 44/45 Linux fleet (`brisingamen`, `glaipnir`, `geko`).
+Mirolu is a **Go 1.27.4 framework** for declarative, single-binary infrastructure automation on Fedora 44/45. This repo holds the framework (engine, contracts, transports, resources, CLI) plus `examples/demo`. Personal fleet config (`brisingamen`, `glaipnir`, `geko`) lives in a **separate config repo** that imports the framework and calls `cli.Main`. Never add personal data (names, emails, hostnames, dotfiles) to this repo.
 
-Everything compiles declaratively from a minimal public contract layer in `pkg/core`:
-1. **Transport** (`pkg/core.Transport`, built-ins in `pkg/transport/`): Two low-level primitives — **Shell** (`Run` with `Sudo`) and **Files** (`Stat`, `ReadFile`, `WriteFile`, `Symlink` with `Sudo` + `restorecon`) plus `Close`. Any built-in or custom `core.Transport` plugs directly into `Node.Transport`.
-2. **Tool** (`pkg/tools/<name>`): Universal wrapper for one real system tool (`fs`, `dnf`, `shell`, later `mise`, `systemctl`, etc.) built strictly on `pkg/core.Transport` (no direct `os/exec`), supporting `Available`/`Ensure` and exposing typed `Resource` operations.
-3. **Resource**: Atomic idempotent unit (`ID`, `Tool`, `Requires`, `Check`, `Apply`) backed by a Tool.
-4. **Module** (`modules/<name>/module.go`): Self-contained declarative group of `Resource`s (with `module.go` as the root entrypoint merging per-feature files, plus its own `files/` if needed) at the repo root alongside `inventory/`.
-5. **Node & Inventory** (`inventory/`): Target hosts declared one Go file per machine in the repo root (`Name`, `Home`, `Transport`, `Modules`).
+Four core concepts, defined in `core` (see [docs/plan/ARCHITECTURE.md](docs/plan/ARCHITECTURE.md)):
+1. **Transport**: shell (`Run`) and file (`Stat`, `ReadFile`, `WriteFile`, `Symlink`) primitives, each with optional sudo, plus `Close`.
+2. **Resource**: idempotent unit (`ID`, `Requires`, `Check`, `Apply(change)`), optionally `Provides`/`Needs` for automatic dependencies. Built-ins live in `resources/<name>`.
+3. **Module**: `{Name, Build(Node) []Resource}`.
+4. **Node**: `{Name, Transport, Modules}` plus engine-probed minimal `Facts` (`Hostname`, `User`, `Home`).
 
-Do not invent speculative layers (`DriverKind`, `Spec any`, `Playbook`, `Role`, `Handler`, custom DSLs) — add capabilities only when actually needed.
+Do not add concepts (`Tool`, `DriverKind`, `Spec any`, `Playbook`, `Role`, `Handler`, adapter "slots", DSLs). Add capabilities only when a real stage needs them.
 
-## 2. Package Boundaries & Forbidden Patterns
+> Stages 3–6 move the current code (`pkg/core`, `pkg/tools`, `Tool` interface) to this model step by step. Until a task lands, the code may still use the old names; follow [docs/plan/STAGES.md](docs/plan/STAGES.md).
 
-Import boundaries are enforced in `.golangci.yml` via `depguard` and `forbidigo`:
-- `pkg/core`: `$gostd` only.
-- `pkg/transport`, `internal/cli/ui`: `pkg/core` only.
-- `pkg/tools/...`: `pkg/core` only (**no** `os/exec` — always go through `core.Transport`).
-- `modules/...`: `pkg/core` and `pkg/tools/...` only (**no** `os/exec` or `database/sql`).
-- `inventory`: `pkg/core`, `pkg/transport`, and `modules/...` only.
-- `internal/engine`: `pkg/core` only (decoupled from specific transports and tools).
-- `cmd/mirolu` & `internal/cli`: `pkg/core`, `internal/engine`, `internal/cli/ui`, and `inventory` only.
-- **Forbidden libraries/calls**: `gopkg.in/yaml.v3` (use `go.yaml.in/yaml/v3`), direct `github.com/getsops/sops` (wrap `sops` CLI), `charmbracelet/lipgloss` v1 (use `charm.land/lipgloss/v2`), CGO SQLite (`mattn/go-sqlite3`, `ncruces/go-sqlite3`; use `modernc.org/sqlite`), `io/ioutil`, `crypto/md5`, `http.DefaultClient`, `ssh.InsecureIgnoreHostKey`, raw `x/crypto/ssh/knownhosts` (use `github.com/skeema/knownhosts`), and `fmt.Print*` outside `cmd/mirolu` and `internal/ui`.
+## 2. Boundaries & Forbidden Patterns
 
-## 3. Working Cadence & Plan Discipline
+Enforced by `depguard`/`forbidigo` in `.golangci.yml`:
+- `core`: `$gostd` only.
+- `transport`, `resources/...`, `coretest`, `internal/engine`, `internal/ui`: `core` only.
+- `resources/...`: **no `os/exec`**; always go through `core.Transport`. Never interpolate values into shell scripts; use argv.
+- `cli`: may use `core`, `transport` and `internal/*`.
+- Forbidden: `gopkg.in/yaml.v3`, `charmbracelet/lipgloss` v1, direct `getsops/sops` import, `io/ioutil`, `crypto/md5`, `http.DefaultClient`, `ssh.InsecureIgnoreHostKey`, raw `x/crypto/ssh/knownhosts`, and `fmt.Print*` outside `cli`/`internal/ui`.
 
-- **Minimum Proof-of-Concept first**: Build only the minimal, essential functionality needed for the current sub-step. Do **not** over-engineer, add speculative fields/helpers/enums, or implement full-blown functionality prematurely.
-- **Interactive pace — never rush a whole stage**: Work strictly **one small atomic sub-step at a time** following [docs/plan/STAGES.md](docs/plan/STAGES.md), and **pause for user confirmation/feedback** before advancing to the next sub-step.
-- **Surface misalignments & taste decisions early**: Before implementing a sub-step, check if anything in the plan/docs looks obsolete, redundant, or misaligned, and pause to ask the user—alongside every taste checkpoint (`T-01`–`T-09`) or open decision slot (`DEC-01`–`DEC-05`) in [docs/plan/DECISIONS.md](docs/plan/DECISIONS.md). Never guess user preferences.
-- Never advance from Stage N to Stage N+1 until every Definition of Done check for Stage N exits `0`.
-- Defer all legacy config migration from `../dot_uchi/archive_v2` and `../dot_uchi/archive` strictly until **Stage 10**.
-- **Branch per stage & keep `docs/` local for now**: develop each stage on a dedicated branch off `main` named `stages/<N>-<slug>` (e.g. `stages/0-scaffold`, `stages/1-core-dag`); never commit stage work directly to `main`. Keep `docs/` excluded from git commits for now (locally ignored via `.git/info/exclude`).
+## 3. Working Cadence
 
-## 4. Toolchain & Verification Commands
+- **Minimal proof of concept**: build only what the current sub-step needs. No speculative fields, helpers or enums.
+- **One task at a time** from [docs/plan/STAGES.md](docs/plan/STAGES.md); pause for user confirmation before the next one.
+- **Ask, don't guess**: stop at every `T-*` checkpoint and `DEC-*` decision in [docs/plan/DECISIONS.md](docs/plan/DECISIONS.md), and flag any plan item that looks obsolete or misaligned.
+- **Green gates**: never start Stage N+1 before Stage N's Definition of Done passes.
+- **Tests with code**: every behaviour change ships with tests (use `coretest.FakeTransport`).
+- **Trunk-based**: short-lived branch per task `stage<N>/<N.M>-<slug>`, merged to `main` when green.
+- **Docs stay local**: `docs/` is git-ignored (`.git/info/exclude`); never commit it, but keep it updated alongside code changes.
+- **Legacy configs** from `../dot_uchi` are migrated incrementally from Stage 7 onward, item by item with the user. Never bulk-import.
 
-Tool versions and tasks are defined in `mise.toml` (`go 1.27.4`, `golangci-lint`, `gitleaks`):
-- `mise run build`: static `CGO_ENABLED=0` binary build (`bin/mirolu`)
-- `mise run install`: build and install `mirolu` to `~/.local/bin`
+## 4. Toolchain
+
+Defined in `mise.toml` (`go 1.27.4`, `golangci-lint`, `gitleaks`):
+- `mise run build` / `install`: static `CGO_ENABLED=0` build of the demo binary
 - `mise run test`: `go test -race -count=1 ./...`
-- `mise run lint`: `golangci-lint run ./...`
-- `mise run fmt`: `golangci-lint fmt ./...`
-- `mise run secret-scan`: `gitleaks` directory and git history scan
-- `mise run verify`: runs `lint`, `test`, `build`, and `secret-scan`
-- `mise run demo`: runs live Fedora 45 Podman demo (`plan` → `apply --yes` → `plan --exit-code`)
+- `mise run lint` / `fmt`: `golangci-lint run` / `fmt`
+- `mise run secret-scan`: gitleaks on the working tree and history
+- `mise run verify`: lint + test + build + secret-scan
+- `mise run demo`: Fedora 45 Podman demo **as a non-root user with sudo** (`plan` → `apply --yes` → `plan --exit-code`)
 
 ## 5. Security & Fedora Guardrails
 
-- **Never read, edit, print, or commit** `.env*`, `*.key`, `secrets/*.dec.*`, or `~/.ssh/**`.
-- **Zero plaintext secret persistence**: never write secret values to SQLite (`ledger.db`), unified diffs, logs (`log/slog`), error strings, or systemd `Environment=`.
-- **SELinux atomic writes**: write temp files in the target directory (never `mv` from `/tmp`) and run `restorecon -F`.
-- **Fedora 44/45 rules**: use strictly **DNF5** syntax, enforce Tailscale `>= 1.104.4`, use `loginctl enable-linger` + `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` for rootless user services (never `sudo systemctl --user`), and attach Quadlet containers to `proxy.network` with `:z`/`:Z` volume labels.
+- **Never read, edit, print or commit** `.env*`, `*.key`, `secrets/*.dec.*`, or `~/.ssh/**`.
+- **No plaintext secret persistence**: sensitive changes never show diffs or content in UI, JSON, logs, errors or state files.
+- **SELinux-safe writes**: temp file in the target directory (never `mv` from `/tmp`), then `restorecon -F`.
+- **Sudo** per call via `sudo -n`; mirolu itself runs as the normal user.
+- **Fedora**: DNF5 syntax only; Tailscale `>= 1.104.4`; rootless user services via `systemctl --user` with `XDG_RUNTIME_DIR` (never `sudo systemctl --user`) + `loginctl enable-linger`; Quadlets on `proxy.network` with `:z`/`:Z` labels.
