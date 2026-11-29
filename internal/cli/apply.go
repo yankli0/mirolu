@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/yankli0/mirolu/internal/engine"
 )
 
 func newApplyCmd() *cobra.Command {
@@ -25,21 +27,34 @@ func newApplyCmd() *cobra.Command {
 			}
 			defer func() { _ = eng.Close() }()
 
+			var preview *engine.Plan
 			if !dryRun && !yes {
-				preview, err := eng.Plan(cmd.Context(), node)
+				p, err := eng.Plan(cmd.Context(), node)
 				if err != nil {
+					if len(p.Changes) > 0 {
+						_ = writePlan(cmd.OutOrStdout(), p, asJSON, verbose)
+					}
 					return err
 				}
-				if err := writePlan(cmd.OutOrStdout(), preview, asJSON, verbose); err != nil {
+				if err := writePlan(cmd.OutOrStdout(), p, asJSON, verbose); err != nil {
 					return err
 				}
-				if !preview.HasChanges() || !confirm(cmd.InOrStdin(), cmd.OutOrStdout()) {
+				if !p.HasChanges() || !confirm(cmd.InOrStdin(), cmd.OutOrStdout()) {
 					return nil
 				}
+				preview = &p
 			}
 
-			plan, err := eng.Apply(cmd.Context(), node, dryRun)
+			var plan engine.Plan
+			if preview != nil {
+				plan, err = eng.ApplyWithPreview(cmd.Context(), node, *preview)
+			} else {
+				plan, err = eng.Apply(cmd.Context(), node, dryRun)
+			}
 			if err != nil {
+				if len(plan.Changes) > 0 {
+					_ = writePlan(cmd.OutOrStdout(), plan, asJSON, verbose)
+				}
 				return err
 			}
 			return writePlan(cmd.OutOrStdout(), plan, asJSON, verbose)

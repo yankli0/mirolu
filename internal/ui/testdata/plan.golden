@@ -1,0 +1,11 @@
+ [1mACTION[m  [1mRESOURCE[m           [1mMODULE[m  [1mTYPE[m          [1mDETAILS[m          
+───────────────────────────────────────────────────────────────────
+ create  dnf.packages:cli   dev     dnf.packages  install git, zsh 
+ update  fs.file:/etc/motd  baseos  fs.file       update /etc/motd 
+--- fs.file:/etc/motd
+--- a/fs.file:/etc/motd
++++ b/fs.file:/etc/motd
+@@ -1 +1 @@
+-old motd
++Managed by Mirolu (demo)
+Plan (demo): 2 to change, 1 unchanged.

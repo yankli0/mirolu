@@ -10,22 +10,37 @@ import (
 	"charm.land/lipgloss/v2/table"
 	"github.com/aymanbagabas/go-udiff"
 
+	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
 // RenderPlan writes a compact Lipgloss v2 table, diffs, and summary footer.
-func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
+func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	var rows [][]string
 	var diffs []core.Change
+	hasPending := false
 
 	for _, ch := range plan.Changes {
-		if ch.Action.IsChange() {
+		if ch.Action.IsChange() && ch.Action != core.ActionFailed {
 			diffs = append(diffs, ch)
 		}
 		if !verbose && !ch.Action.IsChange() {
 			continue
 		}
-		rows = append(rows, []string{string(ch.Action), ch.ResourceID, ch.Module, ch.Tool, ch.Summary})
+		action := string(ch.Action)
+		if ch.Pending {
+			action += "*"
+			hasPending = true
+		}
+		details := ch.Summary
+		if ch.Error != "" {
+			if details == "" {
+				details = ch.Error
+			} else {
+				details = details + ": " + ch.Error
+			}
+		}
+		rows = append(rows, []string{action, ch.ResourceID, ch.Module, ch.Type, details})
 	}
 
 	if len(rows) == 0 {
@@ -41,7 +56,7 @@ func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
 			BorderRight(false).
 			BorderColumn(false).
 			BorderHeader(true).
-			Headers("ACTION", "RESOURCE", "MODULE", "TOOL", "DETAILS").
+			Headers("ACTION", "RESOURCE", "MODULE", "TYPE", "DETAILS").
 			Rows(rows...).
 			StyleFunc(func(row, _ int) lipgloss.Style {
 				style := lipgloss.NewStyle().Padding(0, 1)
@@ -62,6 +77,12 @@ func RenderPlan(w io.Writer, plan core.Plan, verbose bool) error {
 		name := strings.TrimPrefix(ch.ResourceID, "/")
 		diff := udiff.Unified("a/"+name, "b/"+name, ch.Before, ch.After)
 		if _, err := fmt.Fprintf(w, "--- %s\n%s", ch.ResourceID, diff); err != nil {
+			return err
+		}
+	}
+
+	if hasPending {
+		if _, err := fmt.Fprintln(w, "* depends on earlier changes; may differ after apply"); err != nil {
 			return err
 		}
 	}

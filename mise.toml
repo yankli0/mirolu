@@ -49,11 +49,20 @@ description = "Run lint, test, build, and secret-scan"
 depends = ["lint", "test", "build", "secret-scan"]
 
 [tasks.demo]
-description = "Run live Fedora 45 Podman demo (plan -> apply -> plan)"
+description = "Run live non-root Fedora 45 Podman demo (plan -> apply -> plan)"
 depends = ["build"]
 run = """
-podman run --rm -v "$PWD/bin/mirolu:/usr/local/bin/mirolu:ro,Z" quay.io/fedora/fedora:45 \
-  sh -c 'mirolu plan --node demo && mirolu apply --node demo --yes && mirolu plan --node demo --exit-code'
+podman build -t mirolu-demo:f45 -f examples/demo/Containerfile examples/demo
+podman run --rm --hostname demo -v "$PWD/bin/mirolu:/usr/local/bin/mirolu:ro,Z" mirolu-demo:f45 \
+  sh -euc '
+    mirolu plan --node demo
+    mirolu apply --node demo --yes
+    mirolu plan --node demo --exit-code
+    test "$(id -un)" = "demo"
+    test -f "$HOME/.zshrc"
+    grep -q "^demo:.*:/usr/bin/zsh$" /etc/passwd
+    ! grep -q "^root:.*:/usr/bin/zsh$" /etc/passwd
+  '
 """
 
 [tasks.install-hooks]

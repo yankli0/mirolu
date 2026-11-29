@@ -4,9 +4,9 @@ import (
 	_ "embed"
 	"path/filepath"
 
+	"github.com/yankli0/mirolu/internal/resources/dnf"
+	"github.com/yankli0/mirolu/internal/resources/fs"
 	"github.com/yankli0/mirolu/pkg/core"
-	"github.com/yankli0/mirolu/pkg/tools/dnf"
-	"github.com/yankli0/mirolu/pkg/tools/fs"
 )
 
 var (

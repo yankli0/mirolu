@@ -4,10 +4,10 @@ import (
 	_ "embed"
 	"path/filepath"
 
+	"github.com/yankli0/mirolu/internal/resources/cmd"
+	"github.com/yankli0/mirolu/internal/resources/dnf"
+	"github.com/yankli0/mirolu/internal/resources/fs"
 	"github.com/yankli0/mirolu/pkg/core"
-	"github.com/yankli0/mirolu/pkg/tools/dnf"
-	"github.com/yankli0/mirolu/pkg/tools/fs"
-	"github.com/yankli0/mirolu/pkg/tools/shell"
 )
 
 //go:embed files/zshrc
@@ -26,10 +26,10 @@ func zshResources(node core.Node) []core.Resource {
 			Content: zshrc,
 			Mode:    0o644,
 		},
-		shell.Cmd{
+		cmd.Run{
 			Name:        "default-shell-zsh",
 			CheckScript: `grep -q "^$(id -un):.*/zsh$" /etc/passwd`,
-			RunScript:   `usermod -s /bin/zsh "$(id -un)"`,
+			RunScript:   `usermod -s /usr/bin/zsh "${SUDO_USER:-$(id -un)}"`,
 			Sudo:        true,
 			Deps:        []string{pkgs.ID()},
 		},

@@ -1,0 +1,40 @@
+{
+  "node_name": "demo",
+  "order": [
+    "dnf.packages:cli",
+    "fs.file:/etc/motd",
+    "fs.file:/etc/sysctl.d/90-mirolu.conf"
+  ],
+  "changes": [
+    {
+      "resource_id": "dnf.packages:cli",
+      "module": "dev",
+      "type": "dnf.packages",
+      "action": "create",
+      "summary": "install git, zsh",
+      "sensitive": false,
+      "pending": false
+    },
+    {
+      "resource_id": "fs.file:/etc/motd",
+      "module": "baseos",
+      "type": "fs.file",
+      "action": "update",
+      "summary": "update /etc/motd",
+      "before": "old motd\n",
+      "after": "Managed by Mirolu (demo)\n",
+      "sensitive": false,
+      "pending": false
+    },
+    {
+      "resource_id": "fs.file:/etc/sysctl.d/90-mirolu.conf",
+      "module": "baseos",
+      "type": "fs.file",
+      "action": "noop",
+      "sensitive": false,
+      "pending": false
+    }
+  ],
+  "changed_cnt": 2,
+  "unchanged_cnt": 1
+}

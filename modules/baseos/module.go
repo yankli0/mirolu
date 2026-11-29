@@ -4,8 +4,8 @@ package baseos
 import (
 	"fmt"
 
+	"github.com/yankli0/mirolu/internal/resources/fs"
 	"github.com/yankli0/mirolu/pkg/core"
-	"github.com/yankli0/mirolu/pkg/tools/fs"
 )
 
 // Module returns the baseos module.

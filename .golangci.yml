@@ -55,6 +55,109 @@ linters:
             - "$gostd"
             - "github.com/yankli0/mirolu/pkg/core"
 
+        registry-boundary:
+          files:
+            - "**/internal/registry/*.go"
+            - "**/internal/registry/**/*.go"
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/yankli0/mirolu/pkg/core"
+            - "github.com/yankli0/mirolu/internal/registry"
+
+        transports-boundary:
+          files:
+            - "**/internal/transports/*.go"
+            - "**/internal/transports/**/*.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/yankli0/mirolu/internal/engine"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/registry"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/resources"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/ui"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/transports may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/transports may import only pkg/core"
+
+        resources-boundary:
+          files:
+            - "**/internal/resources/*.go"
+            - "**/internal/resources/**/*.go"
+            - "!**/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: "os/exec"
+              desc: "internal/resources must execute commands via core.Transport, not os/exec"
+            - pkg: "github.com/yankli0/mirolu/internal/engine"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/registry"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/transports"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/ui"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/resources may import only pkg/core"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/resources may import only pkg/core"
+
+        engine-boundary:
+          files:
+            - "**/internal/engine/*.go"
+            - "**/internal/engine/**/*.go"
+            - "!**/*_test.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/yankli0/mirolu/internal/transports"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+            - pkg: "github.com/yankli0/mirolu/internal/resources"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+            - pkg: "github.com/yankli0/mirolu/internal/ui"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/engine may import only pkg/core and internal/registry"
+
+        ui-boundary:
+          files:
+            - "**/internal/ui/*.go"
+            - "**/internal/ui/**/*.go"
+          list-mode: lax
+          deny:
+            - pkg: "github.com/yankli0/mirolu/internal/transports"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+            - pkg: "github.com/yankli0/mirolu/internal/resources"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+            - pkg: "github.com/yankli0/mirolu/internal/registry"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+            - pkg: "github.com/yankli0/mirolu/internal/cli"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+            - pkg: "github.com/yankli0/mirolu/modules"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+            - pkg: "github.com/yankli0/mirolu/inventory"
+              desc: "internal/ui may import only pkg/core and internal/engine"
+
+        cmd-boundary:
+          files:
+            - "**/cmd/mirolu/*.go"
+            - "**/cmd/mirolu/**/*.go"
+          list-mode: strict
+          allow:
+            - "$gostd"
+            - "github.com/yankli0/mirolu/internal/cli"
+
         modules-pure:
           files:
             - "**/modules/*.go"
@@ -66,81 +169,13 @@ linters:
             - pkg: "database/sql"
               desc: "modules must stay declarative; database/sql is forbidden"
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "modules may import only pkg/core and pkg/tools"
-            - pkg: "github.com/yankli0/mirolu/internal/ledger"
-              desc: "modules may import only pkg/core and pkg/tools"
-            - pkg: "github.com/yankli0/mirolu/pkg/transport"
-              desc: "modules may import only pkg/core and pkg/tools"
+              desc: "modules may import only pkg/core and internal/resources"
+            - pkg: "github.com/yankli0/mirolu/internal/transports"
+              desc: "modules may import only pkg/core and internal/resources"
             - pkg: "github.com/yankli0/mirolu/inventory"
-              desc: "modules may import only pkg/core and pkg/tools"
+              desc: "modules may import only pkg/core and internal/resources"
             - pkg: "github.com/yankli0/mirolu/internal/cli"
-              desc: "modules may import only pkg/core and pkg/tools"
-
-        tools-boundary:
-          files:
-            - "**/pkg/tools/*.go"
-            - "**/pkg/tools/**/*.go"
-            - "!**/*_test.go"
-          list-mode: lax
-          deny:
-            - pkg: "os/exec"
-              desc: "pkg/tools must execute commands via core.Transport, not os/exec"
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "pkg/tools may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/pkg/transport"
-              desc: "pkg/tools may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/modules"
-              desc: "pkg/tools may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/internal/cli"
-              desc: "pkg/tools may import only pkg/core"
-
-        cmd-boundary:
-          files:
-            - "**/cmd/mirolu/*.go"
-            - "**/cmd/mirolu/**/*.go"
-            - "**/internal/cli/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/pkg/transport"
-              desc: "cmd/cli may not import pkg/transport directly"
-            - pkg: "github.com/yankli0/mirolu/pkg/tools"
-              desc: "cmd/cli may not import pkg/tools directly"
-            - pkg: "github.com/yankli0/mirolu/modules"
-              desc: "cmd/cli may not import modules directly"
-
-        engine-boundary:
-          files:
-            - "**/internal/engine/*.go"
-            - "**/internal/engine/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/pkg/transport"
-              desc: "internal/engine may import only pkg/core (and ledger later)"
-            - pkg: "github.com/yankli0/mirolu/pkg/tools"
-              desc: "internal/engine may import only pkg/core (and ledger later)"
-            - pkg: "github.com/yankli0/mirolu/modules"
-              desc: "internal/engine may import only pkg/core (and ledger later)"
-            - pkg: "github.com/yankli0/mirolu/inventory"
-              desc: "internal/engine may import only pkg/core (and ledger later)"
-            - pkg: "github.com/yankli0/mirolu/internal/cli"
-              desc: "internal/engine may import only pkg/core (and ledger later)"
-
-        transport-boundary:
-          files:
-            - "**/pkg/transport/*.go"
-            - "**/pkg/transport/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "pkg/transport may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/pkg/tools"
-              desc: "pkg/transport may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/modules"
-              desc: "pkg/transport may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/inventory"
-              desc: "pkg/transport may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/internal/cli"
-              desc: "pkg/transport may import only pkg/core"
+              desc: "modules may import only pkg/core and internal/resources"
 
         inventory-boundary:
           files:
@@ -149,26 +184,9 @@ linters:
           list-mode: lax
           deny:
             - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "inventory may import only pkg/core, pkg/transport, and modules"
+              desc: "inventory may import only pkg/core, internal/transports, and modules"
             - pkg: "github.com/yankli0/mirolu/internal/cli"
-              desc: "inventory may import only pkg/core, pkg/transport, and modules"
-
-        ui-boundary:
-          files:
-            - "**/internal/cli/ui/*.go"
-            - "**/internal/cli/ui/**/*.go"
-          list-mode: lax
-          deny:
-            - pkg: "github.com/yankli0/mirolu/internal/engine"
-              desc: "internal/cli/ui may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/pkg/transport"
-              desc: "internal/cli/ui may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/pkg/tools"
-              desc: "internal/cli/ui may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/modules"
-              desc: "internal/cli/ui may import only pkg/core"
-            - pkg: "github.com/yankli0/mirolu/inventory"
-              desc: "internal/cli/ui may import only pkg/core"
+              desc: "inventory may import only pkg/core, internal/transports, and modules"
 
     forbidigo:
       analyze-types: true
@@ -206,7 +224,7 @@ linters:
       - std-error-handling
       - common-false-positives
     rules:
-      - path: '^(cmd/mirolu|internal/cli)/'
+      - path: '^(cmd/mirolu|internal/cli|internal/ui)/'
         linters:
           - forbidigo
         text: 'fmt\.Print'

@@ -1,5 +1,5 @@
-// Package core defines Mirolu's public contracts: Transport, Tool,
-// Resource, Module, Node, and Plan.
+// Package core defines Mirolu's public domain contracts: Transport, State,
+// Resource, Module, Node, and Inventory.
 package core
 
 import "os"
