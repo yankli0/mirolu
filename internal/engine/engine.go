@@ -10,7 +10,9 @@ import (
 
 // Engine runs Plan and Apply for a Node over its Transport.
 type Engine struct {
-	tr core.Transport
+	tr          core.Transport
+	facts       core.Facts
+	factsProbed bool
 }
 
 // Open constructs an Engine using the Transport declared on node.
@@ -39,7 +41,26 @@ func (e *Engine) ApplyWithPreview(ctx context.Context, node core.Node, preview P
 	return e.run(ctx, node, true, &preview)
 }
 
+func (e *Engine) ensureFacts(ctx context.Context) (core.Facts, error) {
+	if e.factsProbed {
+		return e.facts, nil
+	}
+	facts, err := ProbeFacts(ctx, e.tr)
+	if err != nil {
+		return core.Facts{}, err
+	}
+	e.facts = facts
+	e.factsProbed = true
+	return e.facts, nil
+}
+
 func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *Plan) (Plan, error) {
+	facts, err := e.ensureFacts(ctx)
+	if err != nil {
+		return Plan{}, fmt.Errorf("probe facts: %w", err)
+	}
+	node.Facts = facts
+
 	var items []entry
 	for _, mod := range node.Modules {
 		for _, res := range mod.Build(node) {
@@ -62,12 +83,16 @@ func (e *Engine) run(ctx context.Context, node core.Node, apply bool, preview *P
 
 	plan := Plan{
 		NodeName: node.Name,
+		Facts:    facts,
 		Order:    make([]string, 0, len(sorted)),
 		Changes:  make([]core.Change, 0, len(sorted)),
 		States:   make(map[string]core.ResourceState),
 	}
 
-	rc := core.ResourceContext{Transport: e.tr}
+	rc := core.ResourceContext{
+		Transport: e.tr,
+		Facts:     facts,
+	}
 	upstreamChanged := make(map[string]bool, len(sorted))
 
 	for _, item := range sorted {

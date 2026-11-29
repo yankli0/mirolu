@@ -22,7 +22,7 @@ func zshResources(node core.Node) []core.Resource {
 	return []core.Resource{
 		pkgs,
 		fs.File{
-			Path:    filepath.Join(node.HomeDir(), ".zshrc"),
+			Path:    filepath.Join(node.Facts.Home, ".zshrc"),
 			Content: zshrc,
 			Mode:    0o644,
 		},

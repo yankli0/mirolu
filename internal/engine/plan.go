@@ -5,6 +5,7 @@ import "github.com/yankli0/mirolu/pkg/core"
 // Plan represents a deterministic execution plan or result for a single Node.
 type Plan struct {
 	NodeName     string                        `json:"node_name"`
+	Facts        core.Facts                    `json:"-"`
 	Order        []string                      `json:"order"`
 	Changes      []core.Change                 `json:"changes"`
 	Orphans      []string                      `json:"orphans,omitempty"`

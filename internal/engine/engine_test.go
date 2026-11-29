@@ -49,8 +49,16 @@ func (m mockResource) Apply(_ context.Context, _ core.ResourceContext, _ core.Ch
 	return core.ResourceState{ID: m.id, Type: m.typ, Hash: m.hash}, nil
 }
 
-func TestEngineOrderAndRequires(t *testing.T) {
+func newFakeTransport() *fake.FakeTransport {
 	tr := fake.New()
+	tr.Results["uname -n"] = core.CmdResult{Stdout: []byte("demo\n")}
+	tr.Results["id -un"] = core.CmdResult{Stdout: []byte("demo\n")}
+	tr.Results["getent passwd demo"] = core.CmdResult{Stdout: []byte("demo:x:1000:1000:Demo User:/home/demo:/bin/bash\n")}
+	return tr
+}
+
+func TestEngineOrderAndRequires(t *testing.T) {
+	tr := newFakeTransport()
 	node := core.Node{
 		Name:      "test-node",
 		Transport: tr,
@@ -122,7 +130,7 @@ func TestEngineDAGErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			node := core.Node{
 				Name:      "test-node",
-				Transport: fake.New(),
+				Transport: newFakeTransport(),
 				Modules: []core.Module{
 					{Name: "m", Build: func(core.Node) []core.Resource { return tc.resources }},
 				},
@@ -142,7 +150,7 @@ func TestEnginePlanVsApply(t *testing.T) {
 	var appliedA, appliedB int
 	node := core.Node{
 		Name:      "test-node",
-		Transport: fake.New(),
+		Transport: newFakeTransport(),
 		Modules: []core.Module{
 			{
 				Name: "m",
@@ -191,7 +199,7 @@ func TestEnginePlanVsApply(t *testing.T) {
 func TestEngineAutoDepsAndCycle(t *testing.T) {
 	node := core.Node{
 		Name:      "test-node",
-		Transport: fake.New(),
+		Transport: newFakeTransport(),
 		Modules: []core.Module{
 			{
 				Name: "m",
@@ -241,7 +249,7 @@ func TestEngineAutoDepsAndCycle(t *testing.T) {
 	// Auto-dep cycle detection.
 	cycleNode := core.Node{
 		Name:      "cycle",
-		Transport: fake.New(),
+		Transport: newFakeTransport(),
 		Modules: []core.Module{
 			{
 				Name: "m",
@@ -265,7 +273,7 @@ func TestEnginePreviewGuard(t *testing.T) {
 	actB := core.ActionUpdate
 	node := core.Node{
 		Name:      "test-node",
-		Transport: fake.New(),
+		Transport: newFakeTransport(),
 		Modules: []core.Module{
 			{
 				Name: "m",
@@ -307,7 +315,7 @@ func TestEnginePartialFailure(t *testing.T) {
 	var appliedC int
 	node := core.Node{
 		Name:      "test-node",
-		Transport: fake.New(),
+		Transport: newFakeTransport(),
 		Modules: []core.Module{
 			{
 				Name: "m",

@@ -18,7 +18,7 @@ var (
 )
 
 func cliResources(node core.Node) []core.Resource {
-	home := node.HomeDir()
+	home := node.Facts.Home
 	return []core.Resource{
 		dnf.Packages{
 			Name: "cli",
