@@ -1,0 +1,9 @@
+# Generic Mirolu demo Starship prompt configuration
+add_newline = false
+
+[directory]
+style = "blue"
+
+[character]
+success_symbol = "[>](green)"
+error_symbol = "[>](red)"

@@ -1,0 +1,21 @@
+name = "demo"
+
+[transport]
+type = "local"
+
+[facts]
+user = "demo"
+home = "/home/demo"
+role = "demo"
+
+[[modules]]
+name = "baseos"
+
+[[modules]]
+name = "dev"
+
+  [modules.inputs]
+  git_name = "Demo User"
+  git_email = "demo@example.com"
+  default_branch = "main"
+  cli_packages = ["fastfetch", "eza", "zoxide"]

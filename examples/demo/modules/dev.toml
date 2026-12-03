@@ -1,0 +1,61 @@
+[[resources]]
+type = "dnf.packages"
+name = "git"
+names = ["git"]
+sudo = true
+
+[[resources]]
+type = "git.config"
+key = "user.name"
+value = "{{ .Inputs.git_name }}"
+requires = ["dnf.packages:git"]
+
+[[resources]]
+type = "git.config"
+key = "user.email"
+value = "{{ .Inputs.git_email }}"
+requires = ["dnf.packages:git"]
+
+[[resources]]
+type = "git.config"
+key = "init.defaultBranch"
+value = "{{ .Inputs.default_branch }}"
+requires = ["dnf.packages:git"]
+
+[[resources]]
+type = "dnf.packages"
+name = "zsh"
+names = ["zsh", "zsh-autosuggestions", "zsh-syntax-highlighting"]
+sudo = true
+
+[[resources]]
+type = "fs.file"
+path = "{{ .Facts.home }}/.zshrc"
+source = "files/zshrc"
+mode = "0644"
+
+[[resources]]
+type = "user.shell"
+user = "{{ .Facts.user }}"
+shell = "/usr/bin/zsh"
+requires = ["dnf.packages:zsh"]
+
+{{ if .Inputs.cli_packages }}
+[[resources]]
+type = "dnf.packages"
+name = "cli"
+names = [{{ range $i, $pkg := .Inputs.cli_packages }}{{ if $i }}, {{ end }}"{{ $pkg }}"{{ end }}]
+sudo = true
+{{ end }}
+
+[[resources]]
+type = "fs.file"
+path = "{{ .Facts.home }}/.config/starship.toml"
+source = "files/starship.toml"
+mode = "0644"
+
+[[resources]]
+type = "fs.file"
+path = "{{ .Facts.home }}/.config/fastfetch/config.jsonc"
+source = "files/fastfetch.jsonc"
+mode = "0644"

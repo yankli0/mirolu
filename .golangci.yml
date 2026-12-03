@@ -207,7 +207,6 @@ linters:
             - "github.com/yankli0/mirolu/internal/registry"
             - "github.com/yankli0/mirolu/internal/secrets"
             - "github.com/yankli0/mirolu/internal/ui"
-            - "github.com/yankli0/mirolu/inventory"
             - "github.com/spf13/cobra"
 
         cli-test-seam:

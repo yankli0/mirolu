@@ -1,13 +1,38 @@
 package registry_test
 
 import (
+	"context"
+	"slices"
 	"testing"
 
 	"github.com/yankli0/mirolu/internal/registry"
+	"github.com/yankli0/mirolu/pkg/core"
 )
 
+type stubDecoder struct {
+	out map[string]any
+}
+
+func (d stubDecoder) Parse([]byte) (map[string]any, error) { return d.out, nil }
+
+type stubResource struct {
+	id string
+}
+
+func (r stubResource) ID() string          { return r.id }
+func (r stubResource) Type() string        { return "custom.res" }
+func (r stubResource) DependsOn() []string { return nil }
+func (r stubResource) Check(context.Context, core.ResourceContext) (core.Change, error) {
+	return core.Change{Action: core.ActionNoop}, nil
+}
+func (r stubResource) Apply(context.Context, core.ResourceContext) (core.ResourceState, error) {
+	return core.ResourceState{}, nil
+}
+
 func TestRegistryBuiltIns(t *testing.T) {
-	reg := registry.New(nil)
+	t.Parallel()
+
+	reg := registry.New()
 
 	tr, err := reg.OpenTransport(t.Context(), "local", nil)
 	if err != nil || tr == nil {
@@ -26,6 +51,9 @@ func TestRegistryBuiltIns(t *testing.T) {
 	if _, err := reg.DecodeResource("git.config", map[string]any{"key": "a", "value": "b", "scope": "bogus"}); err == nil {
 		t.Fatal("expected error for invalid git scope")
 	}
+	if _, err := reg.DecodeResource("git.config", map[string]any{"key": "a", "value": "b", "extra": true}); err == nil {
+		t.Fatal("expected error for unknown resource field")
+	}
 	if res, err := reg.DecodeResource("fs.file", map[string]any{"path": "/etc/a", "content": "x", "mode": "0600", "sensitive": true}); err != nil || res.ID() != "fs.file:/etc/a" {
 		t.Fatalf("DecodeResource(fs.file) = (%v, %v)", res, err)
 	}
@@ -37,5 +65,60 @@ func TestRegistryBuiltIns(t *testing.T) {
 	}
 	if _, err := reg.DecodeResource("unknown.type", nil); err == nil {
 		t.Fatal("expected unknown resource type error")
+	}
+}
+
+func TestRegistryBuiltInDecoders(t *testing.T) {
+	t.Parallel()
+
+	reg := registry.New()
+
+	exts := reg.SupportedExtensions()
+	if !slices.Equal(exts, []string{".json", ".toml"}) {
+		t.Fatalf("SupportedExtensions() = %v, want [.json .toml]", exts)
+	}
+
+	tomlMap, err := reg.Parse(".toml", []byte(`name = "demo"`))
+	if err != nil || tomlMap["name"] != "demo" {
+		t.Fatalf("Parse(.toml) = (%v, %v)", tomlMap, err)
+	}
+
+	jsonMap, err := reg.Parse(".JSON", []byte(`{"name":"demo"}`))
+	if err != nil || jsonMap["name"] != "demo" {
+		t.Fatalf("Parse(.JSON) = (%v, %v)", jsonMap, err)
+	}
+
+	if _, err := reg.Parse(".yaml", []byte("name: demo")); err == nil {
+		t.Fatal("expected error for unregistered extension")
+	}
+}
+
+func TestRegistryRegistrationSeams(t *testing.T) {
+	t.Parallel()
+
+	reg := registry.New()
+
+	reg.RegisterDecoder("custom", stubDecoder{out: map[string]any{"ok": true}})
+	parsed, err := reg.Parse(".custom", []byte("ignored"))
+	if err != nil || parsed["ok"] != true {
+		t.Fatalf("Parse(.custom) = (%v, %v)", parsed, err)
+	}
+
+	calledTransport := false
+	reg.RegisterTransport("custom", func(context.Context, map[string]any) (core.Transport, error) {
+		calledTransport = true
+		return nil, nil
+	})
+	if _, err := reg.OpenTransport(t.Context(), "custom", nil); err != nil || !calledTransport {
+		t.Fatalf("OpenTransport(custom): err=%v called=%v", err, calledTransport)
+	}
+
+	reg.RegisterResource("custom.res", func(raw map[string]any) (core.Resource, error) {
+		name, _ := raw["name"].(string)
+		return stubResource{id: "custom.res:" + name}, nil
+	})
+	res, err := reg.DecodeResource("custom.res", map[string]any{"name": "demo"})
+	if err != nil || res.ID() != "custom.res:demo" {
+		t.Fatalf("DecodeResource(custom.res) = (%v, %v)", res, err)
 	}
 }

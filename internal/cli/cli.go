@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,22 +13,36 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/yankli0/mirolu/internal/engine"
+	"github.com/yankli0/mirolu/internal/inventory"
+	"github.com/yankli0/mirolu/internal/registry"
 	"github.com/yankli0/mirolu/internal/ui"
-	"github.com/yankli0/mirolu/inventory"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-// Deps injects Node lookup and optional sudo pre-authentication for CLI commands.
+// LoadRequest carries CLI node-selection flags into the inventory loader.
+type LoadRequest struct {
+	ConfigDir      string
+	NodeName       string
+	IgnoreHostname bool
+}
+
+// Deps injects Node loading and optional sudo pre-authentication for CLI commands.
 type Deps struct {
-	FindNode    func(name string) (core.Node, error)
+	LoadNode    func(ctx context.Context, req LoadRequest) (core.Node, error)
 	PreAuthSudo func(cmd *cobra.Command, needsSudo bool) error
 }
 
 func defaultDeps() Deps {
 	return Deps{
-		FindNode:    inventory.Find,
+		LoadNode:    defaultLoadNode,
 		PreAuthSudo: preAuthSudo,
 	}
+}
+
+func defaultLoadNode(ctx context.Context, req LoadRequest) (core.Node, error) {
+	dir := inventory.ResolveConfigDir(req.ConfigDir)
+	loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(req.IgnoreHostname))
+	return loader.LoadNode(ctx, req.NodeName)
 }
 
 type exitError struct {
@@ -44,25 +59,28 @@ func (e exitError) Error() string {
 
 func (e exitError) Unwrap() error { return e.err }
 
-// NewRootCmd constructs the root Cobra command using deps for Node lookup and sudo pre-auth.
+// NewRootCmd constructs the root Cobra command using deps for Node loading and sudo pre-auth.
 func NewRootCmd(version, commit, date string, deps Deps) *cobra.Command {
-	if deps.FindNode == nil {
-		deps.FindNode = inventory.Find
+	if deps.LoadNode == nil {
+		deps.LoadNode = defaultLoadNode
 	}
 	if deps.PreAuthSudo == nil {
 		deps.PreAuthSudo = preAuthSudo
 	}
+
+	var configDir string
 	root := &cobra.Command{
 		Use:           "mirolu",
 		Short:         "Declarative personal infrastructure automation for Fedora Linux",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.PersistentFlags().StringVarP(&configDir, "config", "c", "", "Inventory config directory (default $MIROLU_CONFIG or .)")
 	root.AddCommand(
 		newVersionCmd(version, commit, date),
-		newPlanCmd(deps),
-		newApplyCmd(deps),
-		newStatusCmd(deps),
+		newPlanCmd(deps, &configDir),
+		newApplyCmd(deps, &configDir),
+		newStatusCmd(deps, &configDir),
 	)
 	return root
 }
@@ -98,8 +116,8 @@ func newVersionCmd(version, commit, date string) *cobra.Command {
 	}
 }
 
-func newPlanCmd(deps Deps) *cobra.Command {
-	var nodeName string
+func newPlanCmd(deps Deps, configDir *string) *cobra.Command {
+	var req LoadRequest
 	var exitCode, verbose, asJSON bool
 
 	cmd := &cobra.Command{
@@ -107,18 +125,19 @@ func newPlanCmd(deps Deps) *cobra.Command {
 		Short: "Compute a read-only execution plan for a node",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runPlan(cmd, deps, nodeName, exitCode, verbose, asJSON)
+			req.ConfigDir = *configDir
+			return runPlan(cmd, deps, req, exitCode, verbose, asJSON)
 		},
 	}
-	cmd.Flags().StringVarP(&nodeName, "node", "n", "", "Target node name from inventory")
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return exit code 2 when changes are pending")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Include unchanged resources")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit plan as JSON")
 	return cmd
 }
 
-func runPlan(cmd *cobra.Command, deps Deps, nodeName string, exitCode, verbose, asJSON bool) error {
-	_, eng, err := openNode(deps, nodeName)
+func runPlan(cmd *cobra.Command, deps Deps, req LoadRequest, exitCode, verbose, asJSON bool) error {
+	_, eng, err := openNode(cmd.Context(), deps, req)
 	if err != nil {
 		return err
 	}
@@ -134,8 +153,8 @@ func runPlan(cmd *cobra.Command, deps Deps, nodeName string, exitCode, verbose, 
 	return nil
 }
 
-func newApplyCmd(deps Deps) *cobra.Command {
-	var nodeName string
+func newApplyCmd(deps Deps, configDir *string) *cobra.Command {
+	var req LoadRequest
 	var dryRun, yes, verbose, asJSON bool
 
 	cmd := &cobra.Command{
@@ -143,10 +162,11 @@ func newApplyCmd(deps Deps) *cobra.Command {
 		Short: "Converge a node to its desired declarative state",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runApply(cmd, deps, nodeName, dryRun, yes, verbose, asJSON)
+			req.ConfigDir = *configDir
+			return runApply(cmd, deps, req, dryRun, yes, verbose, asJSON)
 		},
 	}
-	cmd.Flags().StringVarP(&nodeName, "node", "n", "", "Target node name from inventory")
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Run read-only plan without applying changes")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Include unchanged resources")
@@ -154,8 +174,8 @@ func newApplyCmd(deps Deps) *cobra.Command {
 	return cmd
 }
 
-func runApply(cmd *cobra.Command, deps Deps, nodeName string, dryRun, yes, verbose, asJSON bool) error {
-	node, eng, err := openNode(deps, nodeName)
+func runApply(cmd *cobra.Command, deps Deps, req LoadRequest, dryRun, yes, verbose, asJSON bool) error {
+	node, eng, err := openNode(cmd.Context(), deps, req)
 	if err != nil {
 		return err
 	}
@@ -192,8 +212,8 @@ func applyDirect(cmd *cobra.Command, deps Deps, eng *engine.Engine, node core.No
 	return renderPlanResult(cmd.OutOrStdout(), plan, asJSON, verbose, err)
 }
 
-func newStatusCmd(deps Deps) *cobra.Command {
-	var nodeName string
+func newStatusCmd(deps Deps, configDir *string) *cobra.Command {
+	var req LoadRequest
 	var asJSON bool
 
 	cmd := &cobra.Command{
@@ -201,16 +221,17 @@ func newStatusCmd(deps Deps) *cobra.Command {
 		Short: "Show persisted state for a node",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runStatus(cmd, deps, nodeName, asJSON)
+			req.ConfigDir = *configDir
+			return runStatus(cmd, deps, req, asJSON)
 		},
 	}
-	cmd.Flags().StringVarP(&nodeName, "node", "n", "", "Target node name from inventory")
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit state as JSON")
 	return cmd
 }
 
-func runStatus(cmd *cobra.Command, deps Deps, nodeName string, asJSON bool) error {
-	_, eng, err := openNode(deps, nodeName)
+func runStatus(cmd *cobra.Command, deps Deps, req LoadRequest, asJSON bool) error {
+	_, eng, err := openNode(cmd.Context(), deps, req)
 	if err != nil {
 		return err
 	}
@@ -226,8 +247,13 @@ func runStatus(cmd *cobra.Command, deps Deps, nodeName string, asJSON bool) erro
 	return ui.RenderStatus(cmd.OutOrStdout(), st)
 }
 
-func openNode(deps Deps, name string) (core.Node, *engine.Engine, error) {
-	node, err := deps.FindNode(name)
+func bindNodeFlags(cmd *cobra.Command, req *LoadRequest) {
+	cmd.Flags().StringVarP(&req.NodeName, "node", "n", "", "Node name from inventory (default: local hostname)")
+	cmd.Flags().BoolVar(&req.IgnoreHostname, "ignore-hostname", false, "Allow applying a local node whose name differs from the local hostname")
+}
+
+func openNode(ctx context.Context, deps Deps, req LoadRequest) (core.Node, *engine.Engine, error) {
+	node, err := deps.LoadNode(ctx, req)
 	if err != nil {
 		return core.Node{}, nil, err
 	}

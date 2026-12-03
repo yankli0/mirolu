@@ -1,0 +1,13 @@
+[[resources]]
+type = "fs.file"
+path = "/etc/motd"
+content = "Managed by Mirolu ({{ .Name }})\n"
+mode = "0644"
+sudo = true
+
+[[resources]]
+type = "fs.file"
+path = "/etc/sysctl.d/90-mirolu.conf"
+content = "# Managed by Mirolu\nfs.inotify.max_user_watches = 524288\n"
+mode = "0644"
+sudo = true
