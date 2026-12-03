@@ -57,6 +57,9 @@ func New() *Registry {
 	r.RegisterResource("mise.tools", build[resources.MiseTools]("mise.tools"))
 	r.RegisterResource("user.shell", build[resources.UserShell]("user.shell"))
 	r.RegisterResource("system.hostname", build[resources.SystemHostname]("system.hostname"))
+	r.RegisterResource("systemd.unit", build[resources.SystemdUnit]("systemd.unit"))
+	r.RegisterResource("systemd.linger", build[resources.SystemdLinger]("systemd.linger"))
+	r.RegisterResource("quadlet.unit", build[resources.QuadletUnit]("quadlet.unit"))
 
 	return r
 }
