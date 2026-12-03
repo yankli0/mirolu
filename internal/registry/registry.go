@@ -11,6 +11,7 @@ import (
 	tomldec "github.com/yankli0/mirolu/internal/decoders/toml"
 	"github.com/yankli0/mirolu/internal/resources"
 	"github.com/yankli0/mirolu/internal/transports/local"
+	sshtransport "github.com/yankli0/mirolu/internal/transports/ssh"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
@@ -44,6 +45,7 @@ func New() *Registry {
 	r.RegisterDecoder(".toml", tomldec.New())
 
 	r.RegisterTransport("local", local.Open)
+	r.RegisterTransport("ssh", sshtransport.Open)
 
 	r.RegisterResource("cmd.run", build[resources.CmdRun]("cmd.run"))
 	r.RegisterResource("dnf.repo", build[resources.DNFRepo]("dnf.repo"))
