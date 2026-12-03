@@ -5,21 +5,22 @@ import "github.com/yankli0/mirolu/pkg/core"
 
 // Config holds per-node settings for the dev module.
 type Config struct {
+	Home          string
 	GitName       string
 	GitEmail      string
 	DefaultBranch string
 }
 
-// Module merges all dev resources (git, zsh, cli tools) into one Module.
+// Module merges all dev resources into one Module.
 func Module(cfg Config) core.Module {
+	var res []core.Resource
+	res = append(res, gitResources(cfg)...)
+	res = append(res, zshResources(cfg.Home)...)
+	res = append(res, cliPackages()...)
+	res = append(res, starshipResources(cfg.Home)...)
+	res = append(res, fastfetchResources(cfg.Home)...)
 	return core.Module{
-		Name: "dev",
-		Build: func(node core.Node) []core.Resource {
-			var res []core.Resource
-			res = append(res, gitResources(node, cfg)...)
-			res = append(res, zshResources(node)...)
-			res = append(res, cliResources(node)...)
-			return res
-		},
+		Name:      "dev",
+		Resources: res,
 	}
 }

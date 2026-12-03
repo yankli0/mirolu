@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/internal/ui"
@@ -100,10 +101,10 @@ func TestRenderPlanGolden(t *testing.T) {
 	})
 }
 
-func TestRenderPendingAndPartialFailure(t *testing.T) {
+func TestRenderPartialFailure(t *testing.T) {
 	plan := engine.Plan{
 		NodeName: "demo",
-		Order:    []string{"dnf.packages:git", "cmd.run:git-user", "fs.file:/etc/motd"},
+		Order:    []string{"dnf.packages:git", "fs.file:/etc/motd"},
 		Changes: []core.Change{
 			{
 				ResourceID: "dnf.packages:git",
@@ -111,14 +112,6 @@ func TestRenderPendingAndPartialFailure(t *testing.T) {
 				Type:       "dnf.packages",
 				Action:     core.ActionCreate,
 				Summary:    "install git",
-			},
-			{
-				ResourceID: "cmd.run:git-user",
-				Module:     "dev",
-				Type:       "cmd.run",
-				Action:     core.ActionUpdate,
-				Summary:    "run git-user",
-				Pending:    true,
 			},
 			{
 				ResourceID: "fs.file:/etc/motd",
@@ -129,7 +122,7 @@ func TestRenderPendingAndPartialFailure(t *testing.T) {
 				Error:      "permission denied",
 			},
 		},
-		ChangedCnt: 2,
+		ChangedCnt: 1,
 	}
 
 	var buf bytes.Buffer
@@ -137,14 +130,95 @@ func TestRenderPendingAndPartialFailure(t *testing.T) {
 		t.Fatalf("RenderPlan: %v", err)
 	}
 	out := buf.String()
-	for _, want := range []string{
-		"update*",
-		"* depends on earlier changes; may differ after apply",
-		"failed",
-		"permission denied",
-	} {
+	for _, want := range []string{"failed", "permission denied"} {
 		if !bytes.Contains(buf.Bytes(), []byte(want)) {
 			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
 		}
+	}
+}
+
+func TestRenderStatus(t *testing.T) {
+	t.Run("empty", func(t *testing.T) {
+		var buf bytes.Buffer
+		if err := ui.RenderStatus(&buf, engine.MachineState{Node: "demo"}); err != nil {
+			t.Fatalf("RenderStatus empty: %v", err)
+		}
+		if !bytes.Contains(buf.Bytes(), []byte("No state recorded for demo")) {
+			t.Fatalf("unexpected empty status output: %s", buf.String())
+		}
+	})
+
+	t.Run("populated", func(t *testing.T) {
+		ts := time.Date(2026, 11, 29, 17, 0, 0, 0, time.UTC)
+		st := engine.MachineState{
+			Node:      "demo",
+			RunID:     "abc123",
+			UpdatedAt: ts,
+			Resources: map[string]core.ResourceState{
+				"fs.file:/etc/motd": {
+					ID:        "fs.file:/etc/motd",
+					Type:      "fs.file",
+					Module:    "baseos",
+					Hash:      "sha256:0123456789abcdef0123456789abcdef",
+					UpdatedAt: ts,
+				},
+			},
+		}
+
+		var buf bytes.Buffer
+		if err := ui.RenderStatus(&buf, st); err != nil {
+			t.Fatalf("RenderStatus: %v", err)
+		}
+		out := buf.String()
+		for _, want := range []string{
+			"Node: demo",
+			"fs.file:/etc/motd",
+			"sha256:0123456789ab",
+			"Status (demo): 1 tracked resources.",
+		} {
+			if !bytes.Contains(buf.Bytes(), []byte(want)) {
+				t.Fatalf("expected status output to contain %q, got:\n%s", want, out)
+			}
+		}
+
+		var jbuf bytes.Buffer
+		if err := ui.WriteJSON(&jbuf, st); err != nil {
+			t.Fatalf("WriteJSON: %v", err)
+		}
+		if !bytes.Contains(jbuf.Bytes(), []byte(`"sha256:0123456789abcdef0123456789abcdef"`)) {
+			t.Fatalf("expected full hash in JSON output, got:\n%s", jbuf.String())
+		}
+	})
+}
+
+func TestRenderPlanSensitiveCanaryNeverLeaks(t *testing.T) {
+	const canary = "CANARY_MIROLU_991"
+	plan := engine.Plan{
+		NodeName: "demo",
+		Order:    []string{"fs.file:/etc/secret.conf"},
+		Changes: []core.Change{
+			{
+				ResourceID: "fs.file:/etc/secret.conf",
+				Module:     "secrets",
+				Type:       "fs.file",
+				Action:     core.ActionUpdate,
+				Summary:    "update /etc/secret.conf",
+				Before:     "old=" + canary,
+				After:      "new=" + canary,
+				Sensitive:  true,
+			},
+		},
+		ChangedCnt: 1,
+	}
+
+	var buf bytes.Buffer
+	if err := ui.RenderPlan(&buf, plan, true); err != nil {
+		t.Fatalf("RenderPlan: %v", err)
+	}
+	if bytes.Contains(buf.Bytes(), []byte(canary)) {
+		t.Fatalf("canary leaked in UI output:\n%s", buf.String())
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("(sensitive diff redacted)")) {
+		t.Fatalf("expected redaction notice in UI output:\n%s", buf.String())
 	}
 }

@@ -12,8 +12,7 @@
       "type": "dnf.packages",
       "action": "create",
       "summary": "install git, zsh",
-      "sensitive": false,
-      "pending": false
+      "sensitive": false
     },
     {
       "resource_id": "fs.file:/etc/motd",
@@ -23,16 +22,14 @@
       "summary": "update /etc/motd",
       "before": "old motd\n",
       "after": "Managed by Mirolu (demo)\n",
-      "sensitive": false,
-      "pending": false
+      "sensitive": false
     },
     {
       "resource_id": "fs.file:/etc/sysctl.d/90-mirolu.conf",
       "module": "baseos",
       "type": "fs.file",
       "action": "noop",
-      "sensitive": false,
-      "pending": false
+      "sensitive": false
     }
   ],
   "changed_cnt": 2,

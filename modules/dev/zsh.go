@@ -4,34 +4,28 @@ import (
 	_ "embed"
 	"path/filepath"
 
-	"github.com/yankli0/mirolu/internal/resources/cmd"
-	"github.com/yankli0/mirolu/internal/resources/dnf"
-	"github.com/yankli0/mirolu/internal/resources/fs"
+	"github.com/yankli0/mirolu/internal/resources"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
 //go:embed files/zshrc
-var zshrc []byte
+var zshrc string
 
-func zshResources(node core.Node) []core.Resource {
-	pkgs := dnf.Packages{
-		Name:  "zsh",
-		Names: []string{"zsh", "zsh-autosuggestions", "zsh-syntax-highlighting"},
-		Sudo:  true,
-	}
+func zshResources(home string) []core.Resource {
 	return []core.Resource{
-		pkgs,
-		fs.File{
-			Path:    filepath.Join(node.HomeDir(), ".zshrc"),
+		resources.DNFPackages{
+			Name:  "zsh",
+			Names: []string{"zsh", "zsh-autosuggestions", "zsh-syntax-highlighting"},
+			Sudo:  true,
+		},
+		resources.FSFile{
+			Path:    filepath.Join(home, ".zshrc"),
 			Content: zshrc,
 			Mode:    0o644,
 		},
-		cmd.Run{
-			Name:        "default-shell-zsh",
-			CheckScript: `grep -q "^$(id -un):.*/zsh$" /etc/passwd`,
-			RunScript:   `usermod -s /usr/bin/zsh "${SUDO_USER:-$(id -un)}"`,
-			Sudo:        true,
-			Deps:        []string{pkgs.ID()},
+		resources.UserShell{
+			Shell: "/usr/bin/zsh",
+			Deps:  []string{"dnf.packages:zsh"},
 		},
 	}
 }

@@ -1,4 +1,4 @@
-// Package engine orders resources into a DAG and runs Plan/Apply.
+// Package engine orders resources into a DAG and runs Plan/Apply/Status.
 package engine
 
 import (
@@ -15,79 +15,83 @@ type entry struct {
 	res    core.Resource
 }
 
-// sortEntries validates IDs, builds explicit + automatic dependency edges,
-// and returns entries in deterministic topological order along with direct predecessors per ID.
-func sortEntries(items []entry) ([]entry, map[string][]string, error) {
+// sortEntries validates resources, checks Notifier targets, and orders items by
+// explicit DependsOn, preserving declaration order otherwise.
+func sortEntries(items []entry) ([]entry, error) {
 	g := graph.New(func(e entry) string { return e.res.ID() }, graph.Directed(), graph.Acyclic())
 	byID := make(map[string]entry, len(items))
-	providers := make(map[string][]string)
+	pos := make(map[string]int, len(items))
 
-	for _, item := range items {
+	for i, item := range items {
+		if v, ok := item.res.(core.Validatable); ok {
+			if err := v.Validate(); err != nil {
+				return nil, fmt.Errorf("validate %s: %w", item.res.ID(), err)
+			}
+		}
 		id := item.res.ID()
 		if id == "" {
-			return nil, nil, errors.New("resource has empty id")
+			return nil, errors.New("resource has empty id")
 		}
 		if _, exists := byID[id]; exists {
-			return nil, nil, fmt.Errorf("duplicate resource id %q", id)
+			return nil, fmt.Errorf("duplicate resource id %q", id)
 		}
 		byID[id] = item
+		pos[id] = i
 		if err := g.AddVertex(item); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
-		if p, ok := item.res.(core.Provider); ok {
-			for _, key := range p.Provides() {
-				if key != "" {
-					providers[key] = append(providers[key], id)
-				}
-			}
-		}
-	}
-
-	preds := make(map[string][]string, len(items))
-	addEdge := func(src, dst string) error {
-		if src == dst {
-			return nil
-		}
-		err := g.AddEdge(src, dst)
-		if errors.Is(err, graph.ErrEdgeAlreadyExists) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("dependency %q -> %q: %w", src, dst, err)
-		}
-		preds[dst] = append(preds[dst], src)
-		return nil
 	}
 
 	for _, item := range items {
-		dst := item.res.ID()
-		for _, src := range item.res.Requires() {
-			if _, ok := byID[src]; !ok {
-				return nil, nil, fmt.Errorf("resource %q requires unknown %q", dst, src)
-			}
-			if err := addEdge(src, dst); err != nil {
-				return nil, nil, err
-			}
+		if err := addDeps(g, byID, item.res); err != nil {
+			return nil, err
 		}
-		if n, ok := item.res.(core.Needer); ok {
-			for _, key := range n.Needs() {
-				for _, src := range providers[key] {
-					if err := addEdge(src, dst); err != nil {
-						return nil, nil, err
-					}
-				}
-			}
+		if err := validateNotifies(byID, item.res); err != nil {
+			return nil, err
 		}
 	}
 
-	order, err := graph.StableTopologicalSort(g, func(a, b string) bool { return a < b })
+	order, err := graph.StableTopologicalSort(g, func(a, b string) bool { return pos[a] < pos[b] })
 	if err != nil {
-		return nil, nil, fmt.Errorf("dependency cycle: %w", err)
+		return nil, fmt.Errorf("dependency cycle: %w", err)
 	}
 
 	sorted := make([]entry, 0, len(order))
 	for _, id := range order {
 		sorted = append(sorted, byID[id])
 	}
-	return sorted, preds, nil
+	return sorted, nil
+}
+
+func addDeps(g graph.Graph[string, entry], byID map[string]entry, res core.Resource) error {
+	dst := res.ID()
+	for _, src := range res.DependsOn() {
+		if _, ok := byID[src]; !ok {
+			return fmt.Errorf("resource %q depends on unknown %q", dst, src)
+		}
+		if src == dst {
+			continue
+		}
+		if err := g.AddEdge(src, dst); err != nil && !errors.Is(err, graph.ErrEdgeAlreadyExists) {
+			return fmt.Errorf("dependency %q -> %q: %w", src, dst, err)
+		}
+	}
+	return nil
+}
+
+func validateNotifies(byID map[string]entry, res core.Resource) error {
+	n, ok := res.(core.Notifier)
+	if !ok {
+		return nil
+	}
+	for _, targetID := range n.Notifies() {
+		target, exists := byID[targetID]
+		if !exists {
+			return fmt.Errorf("resource %q notifies unknown %q", res.ID(), targetID)
+		}
+		if _, ok := target.res.(core.Triggerable); !ok {
+			return fmt.Errorf("resource %q notifies %q which is not triggerable", res.ID(), targetID)
+		}
+	}
+	return nil
 }

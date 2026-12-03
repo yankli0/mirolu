@@ -1,24 +1,24 @@
-// Package core defines Mirolu's public domain contracts: Transport, State,
-// Resource, Module, Node, and Inventory.
 package core
 
-import "os"
+// Facts holds static per-node key-value attributes supplied by the Inventory or caller.
+type Facts map[string]any
 
-// Node describes a target host with its identity, transport, and modules.
+// String returns the string value for key, or "" if absent or not a string.
+func (f Facts) String(key string) string {
+	v, _ := f[key].(string)
+	return v
+}
+
+// Node describes a target host with its identity, facts, transport, and modules.
 type Node struct {
 	Name      string    `json:"name"`
-	Home      string    `json:"home,omitempty"`
+	Facts     Facts     `json:"facts,omitempty"`
 	Transport Transport `json:"-"`
 	Modules   []Module  `json:"-"`
 }
 
-// HomeDir returns Node.Home if set, otherwise falls back to the current user's home directory.
-func (n Node) HomeDir() string {
-	if n.Home != "" {
-		return n.Home
-	}
-	if dir, err := os.UserHomeDir(); err == nil && dir != "" {
-		return dir
-	}
-	return "/root"
+// Module is a named declarative group of Resources resolved for a Node.
+type Module struct {
+	Name      string
+	Resources []Resource
 }

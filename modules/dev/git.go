@@ -1,24 +1,18 @@
 package dev
 
 import (
-	"fmt"
-
-	"github.com/yankli0/mirolu/internal/resources/cmd"
-	"github.com/yankli0/mirolu/internal/resources/dnf"
+	"github.com/yankli0/mirolu/internal/resources"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-func gitResources(_ core.Node, cfg Config) []core.Resource {
+func gitResources(cfg Config) []core.Resource {
 	branch := cfg.DefaultBranch
 	if branch == "" {
 		branch = "main"
 	}
-	pkgs := dnf.Packages{
-		Name:  "git",
-		Names: []string{"git"},
-		Sudo:  true,
+	res := []core.Resource{
+		resources.DNFPackages{Name: "git", Names: []string{"git"}, Sudo: true},
 	}
-	res := []core.Resource{pkgs}
 
 	entries := []struct{ key, val string }{
 		{"user.name", cfg.GitName},
@@ -26,15 +20,13 @@ func gitResources(_ core.Node, cfg Config) []core.Resource {
 		{"init.defaultBranch", branch},
 	}
 	for _, e := range entries {
-		if e.val == "" {
-			continue
+		if e.val != "" {
+			res = append(res, resources.GitConfig{
+				Key:   e.key,
+				Value: e.val,
+				Deps:  []string{"dnf.packages:git"},
+			})
 		}
-		res = append(res, cmd.Run{
-			Name:        "git-" + e.key,
-			CheckScript: fmt.Sprintf(`test "$(git config --global --get %s)" = %q`, e.key, e.val),
-			RunScript:   fmt.Sprintf(`git config --global %s %q`, e.key, e.val),
-			Deps:        []string{pkgs.ID()},
-		})
 	}
 	return res
 }
