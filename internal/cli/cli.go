@@ -117,19 +117,19 @@ func newVersionCmd(version, commit, date string) *cobra.Command {
 }
 
 func newPlanCmd(deps Deps, configDir *string) *cobra.Command {
-	var nodeName string
-	var ignoreHostname, exitCode, verbose, asJSON bool
+	var req LoadRequest
+	var exitCode, verbose, asJSON bool
 
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Compute a read-only execution plan for a node",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req := LoadRequest{ConfigDir: *configDir, NodeName: nodeName, IgnoreHostname: ignoreHostname}
+			req.ConfigDir = *configDir
 			return runPlan(cmd, deps, req, exitCode, verbose, asJSON)
 		},
 	}
-	bindNodeFlags(cmd, &nodeName, &ignoreHostname)
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&exitCode, "exit-code", false, "Return exit code 2 when changes are pending")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Include unchanged resources")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit plan as JSON")
@@ -154,19 +154,19 @@ func runPlan(cmd *cobra.Command, deps Deps, req LoadRequest, exitCode, verbose, 
 }
 
 func newApplyCmd(deps Deps, configDir *string) *cobra.Command {
-	var nodeName string
-	var ignoreHostname, dryRun, yes, verbose, asJSON bool
+	var req LoadRequest
+	var dryRun, yes, verbose, asJSON bool
 
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Converge a node to its desired declarative state",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req := LoadRequest{ConfigDir: *configDir, NodeName: nodeName, IgnoreHostname: ignoreHostname}
+			req.ConfigDir = *configDir
 			return runApply(cmd, deps, req, dryRun, yes, verbose, asJSON)
 		},
 	}
-	bindNodeFlags(cmd, &nodeName, &ignoreHostname)
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Run read-only plan without applying changes")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompt")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Include unchanged resources")
@@ -213,19 +213,19 @@ func applyDirect(cmd *cobra.Command, deps Deps, eng *engine.Engine, node core.No
 }
 
 func newStatusCmd(deps Deps, configDir *string) *cobra.Command {
-	var nodeName string
-	var ignoreHostname, asJSON bool
+	var req LoadRequest
+	var asJSON bool
 
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show persisted state for a node",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			req := LoadRequest{ConfigDir: *configDir, NodeName: nodeName, IgnoreHostname: ignoreHostname}
+			req.ConfigDir = *configDir
 			return runStatus(cmd, deps, req, asJSON)
 		},
 	}
-	bindNodeFlags(cmd, &nodeName, &ignoreHostname)
+	bindNodeFlags(cmd, &req)
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Emit state as JSON")
 	return cmd
 }
@@ -247,9 +247,9 @@ func runStatus(cmd *cobra.Command, deps Deps, req LoadRequest, asJSON bool) erro
 	return ui.RenderStatus(cmd.OutOrStdout(), st)
 }
 
-func bindNodeFlags(cmd *cobra.Command, nodeName *string, ignoreHostname *bool) {
-	cmd.Flags().StringVarP(nodeName, "node", "n", "", "Target node name from inventory (default: local hostname)")
-	cmd.Flags().BoolVar(ignoreHostname, "ignore-hostname", false, "Allow applying a local node whose name differs from the local hostname")
+func bindNodeFlags(cmd *cobra.Command, req *LoadRequest) {
+	cmd.Flags().StringVarP(&req.NodeName, "node", "n", "", "Node name from inventory (default: local hostname)")
+	cmd.Flags().BoolVar(&req.IgnoreHostname, "ignore-hostname", false, "Allow applying a local node whose name differs from the local hostname")
 }
 
 func openNode(ctx context.Context, deps Deps, req LoadRequest) (core.Node, *engine.Engine, error) {

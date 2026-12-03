@@ -109,16 +109,22 @@ func (r *Registry) DecodeResource(resourceType string, raw map[string]any) (core
 	if !ok {
 		return nil, fmt.Errorf("unknown resource type %q", resourceType)
 	}
-	return factory(raw)
+	res, err := factory(raw)
+	if err != nil {
+		return nil, err
+	}
+	if v, ok := res.(core.Validatable); ok {
+		if err := v.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", resourceType, err)
+		}
+	}
+	return res, nil
 }
 
 func build[T validatableResource](typeName string) ResourceFactory {
 	return func(raw map[string]any) (core.Resource, error) {
 		var dst T
 		if err := core.DecodeMap(raw, &dst); err != nil {
-			return nil, fmt.Errorf("%s: %w", typeName, err)
-		}
-		if err := dst.Validate(); err != nil {
 			return nil, fmt.Errorf("%s: %w", typeName, err)
 		}
 		return dst, nil

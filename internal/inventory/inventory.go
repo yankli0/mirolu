@@ -139,22 +139,24 @@ func (l *Loader) ListNodes() ([]string, error) {
 
 // LoadNode loads a single Node by name (defaulting to os.Hostname when name is empty).
 func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
-	targetName := strings.TrimSpace(name)
-	if targetName == "" {
+	nodeName := strings.TrimSpace(name)
+	var localHost string
+	if nodeName == "" {
 		host, err := l.hostnameFn()
 		if err != nil {
 			return core.Node{}, fmt.Errorf("determine local hostname: %w", err)
 		}
-		targetName = strings.TrimSpace(host)
-		if targetName == "" {
+		localHost = strings.TrimSpace(host)
+		if localHost == "" {
 			return core.Node{}, errors.New("local hostname is empty; specify --node")
 		}
+		nodeName = localHost
 	}
 
-	nodePath, ext, err := l.findFile("nodes", targetName)
+	nodePath, ext, err := l.findFile("nodes", nodeName)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return core.Node{}, l.nodeNotFoundError(targetName)
+			return core.Node{}, l.nodeNotFoundError(nodeName)
 		}
 		return core.Node{}, err
 	}
@@ -173,8 +175,7 @@ func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
 		return core.Node{}, fmt.Errorf("decode node %s: %w", nodePath, err)
 	}
 
-	nodeName := targetName
-	if spec.Name != "" && spec.Name != targetName {
+	if spec.Name != "" && spec.Name != nodeName {
 		return core.Node{}, fmt.Errorf("node %s declares mismatched name %q", nodePath, spec.Name)
 	}
 	if spec.Facts == nil {
@@ -187,12 +188,15 @@ func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
 	}
 
 	if transportType == "local" && !l.ignoreHostname {
-		host, err := l.hostnameFn()
-		if err != nil {
-			return core.Node{}, fmt.Errorf("verify local hostname for node %q: %w", nodeName, err)
+		if localHost == "" {
+			host, err := l.hostnameFn()
+			if err != nil {
+				return core.Node{}, fmt.Errorf("verify local hostname for node %q: %w", nodeName, err)
+			}
+			localHost = strings.TrimSpace(host)
 		}
-		if host != nodeName {
-			return core.Node{}, fmt.Errorf("local hostname %q does not match target node %q (pass --ignore-hostname to override)", host, nodeName)
+		if localHost != nodeName {
+			return core.Node{}, fmt.Errorf("local hostname %q does not match node %q (pass --ignore-hostname to override)", localHost, nodeName)
 		}
 	}
 
@@ -347,11 +351,6 @@ func (l *Loader) decodeResources(rawList []map[string]any, baseDir string) ([]co
 		res, err := l.reg.DecodeResource(resType, fields)
 		if err != nil {
 			return nil, fmt.Errorf("resource[%d] (%s): %w", i, resType, err)
-		}
-		if v, ok := res.(core.Validatable); ok {
-			if err := v.Validate(); err != nil {
-				return nil, fmt.Errorf("resource[%d] (%s): %w", i, resType, err)
-			}
 		}
 		out = append(out, res)
 	}
