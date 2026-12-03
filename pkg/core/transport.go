@@ -11,6 +11,7 @@ import (
 type Cmd struct {
 	Name string
 	Args []string
+	Env  map[string]string
 	Sudo bool
 }
 
@@ -35,6 +36,7 @@ type Transport interface {
 	Stat(ctx context.Context, path string, sudo bool) (FileInfo, error)
 	ReadFile(ctx context.Context, path string, sudo bool) ([]byte, error)
 	WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode, sudo bool) error
+	MkdirAll(ctx context.Context, path string, perm fs.FileMode, sudo bool) error
 	Symlink(ctx context.Context, target, link string, sudo bool) error
 	Close() error
 }

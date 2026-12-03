@@ -84,6 +84,14 @@ func TestFakeTransportFilesAndErrorInjection(t *testing.T) {
 		t.Fatalf("unexpected symlink stat: info=%+v err=%v", linkInfo, err)
 	}
 
+	if err := tr.MkdirAll(t.Context(), "/srv/app", 0o750, false); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	dirInfo, err := tr.Stat(t.Context(), "/srv/app", false)
+	if err != nil || !dirInfo.Exists || !dirInfo.Mode.IsDir() || dirInfo.Mode.Perm() != 0o750 {
+		t.Fatalf("unexpected dir stat: info=%+v err=%v", dirInfo, err)
+	}
+
 	boom := errors.New("injected io error")
 	tr.FileErr = map[string]error{"/broken": boom}
 	if _, err := tr.Stat(t.Context(), "/broken", false); !errors.Is(err, boom) {

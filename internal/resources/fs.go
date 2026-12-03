@@ -59,6 +59,69 @@ func (f FSFile) Apply(ctx context.Context, rc core.ResourceContext) (core.Resour
 	}), nil
 }
 
+// FSDir ensures a directory exists with the desired permission mode via Transport.MkdirAll.
+type FSDir struct {
+	Path string        `json:"path"`
+	Mode core.FileMode `json:"mode"`
+	Sudo bool          `json:"sudo"`
+	Deps []string      `json:"requires"`
+}
+
+func (d FSDir) ID() string          { return "fs.dir:" + d.Path }
+func (d FSDir) Type() string        { return "fs.dir" }
+func (d FSDir) DependsOn() []string { return d.Deps }
+func (d FSDir) NeedsSudo() bool     { return d.Sudo }
+
+func (d FSDir) Validate() error {
+	if d.Path == "" {
+		return errors.New("path is required")
+	}
+	return nil
+}
+
+func (d FSDir) mode() iofs.FileMode {
+	if d.Mode == 0 {
+		return 0o755
+	}
+	return d.Mode.Perm()
+}
+
+func (d FSDir) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	mode := d.mode()
+	info, err := rc.Transport.Stat(ctx, d.Path, d.Sudo)
+	if err != nil {
+		return core.Change{}, err
+	}
+	if !info.Exists {
+		return core.Change{
+			Action:  core.ActionCreate,
+			Summary: fmt.Sprintf("mkdir %s (%04o)", d.Path, mode),
+		}, nil
+	}
+	if !info.Mode.IsDir() {
+		return core.Change{}, fmt.Errorf("fs.dir %q: path exists and is not a directory", d.Path)
+	}
+	if info.Mode.Perm() == mode {
+		return core.Change{Action: core.ActionNoop}, nil
+	}
+	return core.Change{
+		Action:  core.ActionUpdate,
+		Summary: fmt.Sprintf("chmod dir %s (%04o -> %04o)", d.Path, info.Mode.Perm(), mode),
+	}, nil
+}
+
+func (d FSDir) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
+	mode := d.mode()
+	if err := rc.Transport.MkdirAll(ctx, d.Path, mode, d.Sudo); err != nil {
+		return core.ResourceState{}, err
+	}
+	return core.NewResourceState(d, fmt.Appendf(nil, "%s\x00%04o", d.Path, mode), map[string]any{
+		"path": d.Path,
+		"mode": fmt.Sprintf("%04o", mode),
+		"sudo": d.Sudo,
+	}), nil
+}
+
 // FSSymlink manages a symbolic link pointing Link -> Target via Transport.
 type FSSymlink struct {
 	Target string   `json:"target"`

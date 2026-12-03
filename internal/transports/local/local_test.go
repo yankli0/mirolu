@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/yankli0/mirolu/pkg/core"
 )
 
 func TestLocalTransportWriteStatSymlink(t *testing.T) {
@@ -50,5 +52,23 @@ func TestLocalTransportWriteStatSymlink(t *testing.T) {
 	linkInfo, err := tr.Stat(t.Context(), link, false)
 	if err != nil || !linkInfo.Exists || !linkInfo.IsSymlink || linkInfo.LinkTarget != path {
 		t.Fatalf("unexpected symlink Stat: info=%+v err=%v", linkInfo, err)
+	}
+
+	subDir := filepath.Join(dir, "a", "b", "c")
+	if err := tr.MkdirAll(t.Context(), subDir, 0o700, false); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	dirInfo, err := tr.Stat(t.Context(), subDir, false)
+	if err != nil || !dirInfo.Exists || !dirInfo.Mode.IsDir() || dirInfo.Mode.Perm() != 0o700 {
+		t.Fatalf("unexpected dir Stat: info=%+v err=%v", dirInfo, err)
+	}
+
+	res, err := tr.Run(t.Context(), core.Cmd{
+		Name: "sh",
+		Args: []string{"-c", `printf "%s" "$MIROLU_TEST_ENV"`},
+		Env:  map[string]string{"MIROLU_TEST_ENV": "ok-env"},
+	})
+	if err != nil || string(res.Stdout) != "ok-env" {
+		t.Fatalf("Run with Env = (%q, %v), want ok-env", res.Stdout, err)
 	}
 }

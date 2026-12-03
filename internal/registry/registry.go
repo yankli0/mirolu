@@ -44,6 +44,7 @@ func New(dec core.Decoder) *Registry {
 			"dnf.repo":        build[resources.DNFRepo]("dnf.repo"),
 			"dnf.packages":    build[resources.DNFPackages]("dnf.packages"),
 			"fs.file":         build[resources.FSFile]("fs.file"),
+			"fs.dir":          build[resources.FSDir]("fs.dir"),
 			"fs.symlink":      build[resources.FSSymlink]("fs.symlink"),
 			"git.config":      build[resources.GitConfig]("git.config"),
 			"mise.tools":      build[resources.MiseTools]("mise.tools"),

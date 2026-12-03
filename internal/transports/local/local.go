@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -45,6 +47,13 @@ func runCmd(ctx context.Context, cmd core.Cmd, stdin []byte) (core.CmdResult, er
 
 	// #nosec G204 -- Transport.Run intentionally executes caller-specified system commands.
 	proc := exec.CommandContext(ctx, name, args...)
+	if len(cmd.Env) > 0 {
+		env := os.Environ()
+		for _, k := range slices.Sorted(maps.Keys(cmd.Env)) {
+			env = append(env, k+"="+cmd.Env[k])
+		}
+		proc.Env = env
+	}
 	if stdin != nil {
 		proc.Stdin = bytes.NewReader(stdin)
 	}
@@ -199,6 +208,31 @@ func (l *Transport) WriteFile(ctx context.Context, path string, data []byte, mod
 		return err
 	}
 	if err = os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	return restorecon(ctx, path, false)
+}
+
+// MkdirAll ensures directory path exists with permissions perm and restores SELinux labels.
+func (l *Transport) MkdirAll(ctx context.Context, path string, perm fs.FileMode, sudo bool) error {
+	if perm == 0 {
+		perm = 0o755
+	}
+	if sudo && os.Geteuid() != 0 {
+		cmd := core.Cmd{
+			Name: "install",
+			Args: []string{"-d", "-Z", "-m", fmt.Sprintf("%04o", perm.Perm()), "--", path},
+			Sudo: true,
+		}
+		if _, err := runCmd(ctx, cmd, nil); err != nil {
+			return fmt.Errorf("install -d %q: %w", path, err)
+		}
+		return restorecon(ctx, path, true)
+	}
+	if err := os.MkdirAll(path, perm.Perm()); err != nil {
+		return err
+	}
+	if err := os.Chmod(path, perm.Perm()); err != nil {
 		return err
 	}
 	return restorecon(ctx, path, false)

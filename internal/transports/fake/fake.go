@@ -10,10 +10,11 @@ import (
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-// FakeFile represents an in-memory file or symlink entry in FakeTransport.
+// FakeFile represents an in-memory file, directory, or symlink entry in FakeTransport.
 type FakeFile struct {
 	Data       []byte
 	Mode       fs.FileMode
+	IsDir      bool
 	LinkTarget string
 	Sudo       bool
 }
@@ -91,6 +92,9 @@ func (f *FakeTransport) Stat(_ context.Context, path string, sudo bool) (core.Fi
 		return core.FileInfo{}, fmt.Errorf("stat %q: %w", path, fs.ErrPermission)
 	}
 	mode := entry.Mode
+	if entry.IsDir {
+		mode |= fs.ModeDir
+	}
 	if entry.LinkTarget != "" {
 		mode |= fs.ModeSymlink
 	}
@@ -138,6 +142,26 @@ func (f *FakeTransport) WriteFile(_ context.Context, path string, data []byte, m
 		Data: buf,
 		Mode: mode.Perm(),
 		Sudo: sudo,
+	}
+	return nil
+}
+
+// MkdirAll stores a directory entry in memory.
+func (f *FakeTransport) MkdirAll(_ context.Context, path string, perm fs.FileMode, sudo bool) error {
+	f.FileOps = append(f.FileOps, FileOp{Op: "mkdir", Path: path, Sudo: sudo})
+	if err := f.FileErr[path]; err != nil {
+		return err
+	}
+	if f.Files == nil {
+		f.Files = make(map[string]*FakeFile)
+	}
+	if perm == 0 {
+		perm = 0o755
+	}
+	f.Files[path] = &FakeFile{
+		Mode:  perm.Perm(),
+		IsDir: true,
+		Sudo:  sudo,
 	}
 	return nil
 }

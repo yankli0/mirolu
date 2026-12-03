@@ -29,6 +29,9 @@ func TestRegistryBuiltIns(t *testing.T) {
 	if res, err := reg.DecodeResource("fs.file", map[string]any{"path": "/etc/a", "content": "x", "mode": "0600", "sensitive": true}); err != nil || res.ID() != "fs.file:/etc/a" {
 		t.Fatalf("DecodeResource(fs.file) = (%v, %v)", res, err)
 	}
+	if res, err := reg.DecodeResource("fs.dir", map[string]any{"path": "/srv/app", "mode": "0750"}); err != nil || res.ID() != "fs.dir:/srv/app" {
+		t.Fatalf("DecodeResource(fs.dir) = (%v, %v)", res, err)
+	}
 	if _, err := reg.DecodeResource("fs.file", map[string]any{"path": "/etc/a", "mode": "0999"}); err == nil {
 		t.Fatal("expected error for invalid fs.file mode")
 	}

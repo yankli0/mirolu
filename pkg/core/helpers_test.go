@@ -28,8 +28,9 @@ func (s stubTransport) ReadFile(context.Context, string, bool) ([]byte, error) {
 func (s stubTransport) WriteFile(context.Context, string, []byte, fs.FileMode, bool) error {
 	return nil
 }
-func (s stubTransport) Symlink(context.Context, string, string, bool) error { return nil }
-func (s stubTransport) Close() error                                        { return nil }
+func (s stubTransport) MkdirAll(context.Context, string, fs.FileMode, bool) error { return nil }
+func (s stubTransport) Symlink(context.Context, string, string, bool) error       { return nil }
+func (s stubTransport) Close() error                                              { return nil }
 
 func TestFileModeUnmarshalJSON(t *testing.T) {
 	t.Parallel()
