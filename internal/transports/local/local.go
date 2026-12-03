@@ -12,9 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 
+	"github.com/yankli0/mirolu/internal/transports/posix"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
@@ -83,7 +82,7 @@ func (l *Transport) Stat(ctx context.Context, path string, sudo bool) (core.File
 		return core.FileInfo{}, nil
 	}
 	if needsSudoFallback(sudo, err) {
-		return l.sudoStat(ctx, path)
+		return posix.SudoStat(ctx, runCmd, path)
 	}
 	if err != nil {
 		return core.FileInfo{}, err
@@ -105,48 +104,8 @@ func (l *Transport) Stat(ctx context.Context, path string, sudo bool) (core.File
 	if !needsSudoFallback(sudo, err) {
 		return core.FileInfo{}, err
 	}
-	fi.LinkTarget, err = l.sudoReadlink(ctx, path)
+	fi.LinkTarget, err = posix.SudoReadlink(ctx, runCmd, path)
 	return fi, err
-}
-
-func (l *Transport) sudoStat(ctx context.Context, path string) (core.FileInfo, error) {
-	res, err := l.Run(ctx, core.Cmd{Name: "stat", Args: []string{"-c", "%a %F", "--", path}, Sudo: true})
-	if err != nil && strings.Contains(string(res.Stderr), "No such file or directory") {
-		return core.FileInfo{}, nil
-	}
-	if err != nil {
-		return core.FileInfo{}, fmt.Errorf("sudo stat %q: %w (%s)", path, err, strings.TrimSpace(string(res.Stderr)))
-	}
-	octal, kind, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), " ")
-	perm, err := strconv.ParseUint(octal, 8, 32)
-	if err != nil {
-		return core.FileInfo{}, fmt.Errorf("parse stat %q: %w", path, err)
-	}
-	mode := fs.FileMode(perm) & fs.ModePerm
-	switch kind {
-	case "symbolic link":
-		mode |= fs.ModeSymlink
-	case "directory":
-		mode |= fs.ModeDir
-	}
-	fi := core.FileInfo{
-		Mode:      mode,
-		Exists:    true,
-		IsSymlink: kind == "symbolic link",
-	}
-	if !fi.IsSymlink {
-		return fi, nil
-	}
-	fi.LinkTarget, err = l.sudoReadlink(ctx, path)
-	return fi, err
-}
-
-func (l *Transport) sudoReadlink(ctx context.Context, path string) (string, error) {
-	res, err := l.Run(ctx, core.Cmd{Name: "readlink", Args: []string{"--", path}, Sudo: true})
-	if err != nil {
-		return "", fmt.Errorf("sudo readlink %q: %w", path, err)
-	}
-	return strings.TrimSuffix(string(res.Stdout), "\n"), nil
 }
 
 // ReadFile reads the entire file at path, falling back to sudo cat on EACCES.
@@ -156,11 +115,7 @@ func (l *Transport) ReadFile(ctx context.Context, path string, sudo bool) ([]byt
 	if !needsSudoFallback(sudo, err) {
 		return data, err
 	}
-	res, rerr := l.Run(ctx, core.Cmd{Name: "cat", Args: []string{"--", path}, Sudo: true})
-	if rerr != nil {
-		return nil, fmt.Errorf("sudo cat %q: %w (%s)", path, rerr, strings.TrimSpace(string(res.Stderr)))
-	}
-	return res.Stdout, nil
+	return posix.SudoReadFile(ctx, runCmd, path)
 }
 
 // WriteFile writes data atomically in the target directory and restores SELinux labels.
@@ -169,15 +124,7 @@ func (l *Transport) WriteFile(ctx context.Context, path string, data []byte, mod
 		mode = 0o644
 	}
 	if sudo && os.Geteuid() != 0 {
-		cmd := core.Cmd{
-			Name: "install",
-			Args: []string{"-D", "-Z", "-m", fmt.Sprintf("%04o", mode.Perm()), "/dev/stdin", path},
-			Sudo: true,
-		}
-		if _, err := runCmd(ctx, cmd, data); err != nil {
-			return fmt.Errorf("install %q: %w", path, err)
-		}
-		return restorecon(ctx, path, true)
+		return posix.SudoWriteFile(ctx, runCmd, path, data, mode)
 	}
 
 	dir := filepath.Dir(path)
@@ -210,7 +157,7 @@ func (l *Transport) WriteFile(ctx context.Context, path string, data []byte, mod
 	if err = os.Rename(tmpPath, path); err != nil {
 		return err
 	}
-	return restorecon(ctx, path, false)
+	return posix.Restorecon(ctx, runCmd, path, false)
 }
 
 // MkdirAll ensures directory path exists with permissions perm and restores SELinux labels.
@@ -219,15 +166,7 @@ func (l *Transport) MkdirAll(ctx context.Context, path string, perm fs.FileMode,
 		perm = 0o755
 	}
 	if sudo && os.Geteuid() != 0 {
-		cmd := core.Cmd{
-			Name: "install",
-			Args: []string{"-d", "-Z", "-m", fmt.Sprintf("%04o", perm.Perm()), "--", path},
-			Sudo: true,
-		}
-		if _, err := runCmd(ctx, cmd, nil); err != nil {
-			return fmt.Errorf("install -d %q: %w", path, err)
-		}
-		return restorecon(ctx, path, true)
+		return posix.SudoMkdirAll(ctx, runCmd, path, perm)
 	}
 	if err := os.MkdirAll(path, perm.Perm()); err != nil {
 		return err
@@ -235,22 +174,16 @@ func (l *Transport) MkdirAll(ctx context.Context, path string, perm fs.FileMode,
 	if err := os.Chmod(path, perm.Perm()); err != nil {
 		return err
 	}
-	return restorecon(ctx, path, false)
+	return posix.Restorecon(ctx, runCmd, path, false)
 }
 
 // Symlink points link to target, replacing any existing entry.
 func (l *Transport) Symlink(ctx context.Context, target, link string, sudo bool) error {
-	dir := filepath.Dir(link)
 	if sudo && os.Geteuid() != 0 {
-		if _, err := l.Run(ctx, core.Cmd{Name: "mkdir", Args: []string{"-p", "--", dir}, Sudo: true}); err != nil {
-			return err
-		}
-		if _, err := l.Run(ctx, core.Cmd{Name: "ln", Args: []string{"-sfn", "--", target, link}, Sudo: true}); err != nil {
-			return err
-		}
-		return restorecon(ctx, link, true)
+		return posix.SudoSymlink(ctx, runCmd, target, link)
 	}
 
+	dir := filepath.Dir(link)
 	// #nosec G301 -- managed system config directories require 0755 traversal permissions.
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -261,16 +194,5 @@ func (l *Transport) Symlink(ctx context.Context, target, link string, sudo bool)
 	if err := os.Symlink(target, link); err != nil {
 		return err
 	}
-	return restorecon(ctx, link, false)
-}
-
-func restorecon(ctx context.Context, path string, sudo bool) error {
-	if info, _ := os.Stat("/sys/fs/selinux/enforce"); info == nil {
-		return nil
-	}
-	if p, _ := exec.LookPath("restorecon"); p == "" {
-		return nil
-	}
-	_, err := runCmd(ctx, core.Cmd{Name: "restorecon", Args: []string{"-F", "--", path}, Sudo: sudo}, nil)
-	return err
+	return posix.Restorecon(ctx, runCmd, link, false)
 }
