@@ -1,132 +1,137 @@
-// Package registry maps transport names and qualified resource types to their factories and providers.
+// Package registry holds Mirolu's built-in transports and resources.
 package registry
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"slices"
-	"strings"
+	iofs "io/fs"
+	"math"
+	"strconv"
 
+	jsondec "github.com/yankli0/mirolu/internal/decoders/json"
+	"github.com/yankli0/mirolu/internal/resources"
+	"github.com/yankli0/mirolu/internal/transports/local"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-type resourceEntry struct {
-	provider core.ResourceProvider
-	subtype  string
+// TransportOpener constructs a core.Transport from a decoded configuration map.
+type TransportOpener func(ctx context.Context, cfg map[string]any) (core.Transport, error)
+
+type resourceBuilder func(dec core.Decoder, raw map[string]any) (core.Resource, error)
+
+type validatableResource interface {
+	core.Resource
+	Validate() error
 }
 
-// Registry stores registered TransportFactory and ResourceProvider implementations.
+// Registry maps built-in transport names and resource types to their implementations.
 type Registry struct {
-	transports map[string]core.TransportFactory
-	resources  map[string]resourceEntry
+	decoder    core.Decoder
+	transports map[string]TransportOpener
+	resources  map[string]resourceBuilder
 }
 
-// New constructs an empty Registry.
-func New() *Registry {
+// New constructs a Registry pre-populated with all built-in transports and resources.
+// When dec is nil, it defaults to the built-in JSON decoder.
+func New(dec core.Decoder) *Registry {
+	if dec == nil {
+		dec = jsondec.New()
+	}
 	return &Registry{
-		transports: make(map[string]core.TransportFactory),
-		resources:  make(map[string]resourceEntry),
+		decoder: dec,
+		transports: map[string]TransportOpener{
+			"local": local.Open,
+		},
+		resources: map[string]resourceBuilder{
+			"cmd.run":         build[resources.CmdRun]("cmd.run"),
+			"dnf.repo":        build[resources.DNFRepo]("dnf.repo"),
+			"dnf.packages":    build[resources.DNFPackages]("dnf.packages"),
+			"fs.file":         buildFSFile,
+			"fs.symlink":      build[resources.FSSymlink]("fs.symlink"),
+			"git.config":      build[resources.GitConfig]("git.config"),
+			"mise.tools":      build[resources.MiseTools]("mise.tools"),
+			"user.shell":      build[resources.UserShell]("user.shell"),
+			"system.hostname": build[resources.SystemHostname]("system.hostname"),
+		},
 	}
-}
-
-// RegisterTransport adds a TransportFactory under its Name().
-func (r *Registry) RegisterTransport(f core.TransportFactory) error {
-	if f == nil {
-		return errors.New("transport factory is nil")
-	}
-	name := strings.TrimSpace(f.Name())
-	if name == "" {
-		return errors.New("transport factory has empty name")
-	}
-	if _, exists := r.transports[name]; exists {
-		return fmt.Errorf("duplicate transport %q", name)
-	}
-	r.transports[name] = f
-	return nil
-}
-
-// RegisterResource adds all subtypes of a ResourceProvider under "<namespace>.<subtype>".
-func (r *Registry) RegisterResource(p core.ResourceProvider) error {
-	if p == nil {
-		return errors.New("resource provider is nil")
-	}
-	ns := strings.TrimSpace(p.Namespace())
-	if ns == "" {
-		return errors.New("resource provider has empty namespace")
-	}
-	subtypes := p.Subtypes()
-	if len(subtypes) == 0 {
-		return fmt.Errorf("resource provider %q declares no subtypes", ns)
-	}
-
-	seen := make(map[string]struct{}, len(subtypes))
-	for _, sub := range subtypes {
-		sub = strings.TrimSpace(sub)
-		if sub == "" {
-			return fmt.Errorf("resource provider %q has empty subtype", ns)
-		}
-		qual := ns + "." + sub
-		if _, dup := seen[qual]; dup {
-			return fmt.Errorf("duplicate resource type %q", qual)
-		}
-		if _, exists := r.resources[qual]; exists {
-			return fmt.Errorf("duplicate resource type %q", qual)
-		}
-		seen[qual] = struct{}{}
-	}
-
-	for _, sub := range subtypes {
-		sub = strings.TrimSpace(sub)
-		qual := ns + "." + sub
-		r.resources[qual] = resourceEntry{provider: p, subtype: sub}
-	}
-	return nil
-}
-
-// Transport looks up a registered TransportFactory by name.
-func (r *Registry) Transport(name string) (core.TransportFactory, error) {
-	f, ok := r.transports[name]
-	if !ok {
-		return nil, fmt.Errorf("unknown transport %q", name)
-	}
-	return f, nil
 }
 
 // OpenTransport resolves spec.Type and opens a Transport using spec.Config.
 func (r *Registry) OpenTransport(ctx context.Context, spec core.TransportSpec) (core.Transport, error) {
-	f, err := r.Transport(spec.Type)
-	if err != nil {
-		return nil, err
-	}
-	return f.Open(ctx, spec.Config)
-}
-
-// DecodeResource resolves qualifiedType (e.g. "dnf.packages") and decodes raw into a core.Resource.
-func (r *Registry) DecodeResource(qualifiedType string, raw map[string]any) (core.Resource, error) {
-	entry, ok := r.resources[qualifiedType]
+	opener, ok := r.transports[spec.Type]
 	if !ok {
-		return nil, fmt.Errorf("unknown resource type %q", qualifiedType)
+		return nil, fmt.Errorf("unknown transport %q", spec.Type)
 	}
-	return entry.provider.Decode(entry.subtype, raw)
+	return opener(ctx, spec.Config)
 }
 
-// Transports returns the sorted names of all registered transports.
-func (r *Registry) Transports() []string {
-	names := make([]string, 0, len(r.transports))
-	for name := range r.transports {
-		names = append(names, name)
+// DecodeResource resolves resourceType (e.g. "dnf.packages") and decodes raw into a core.Resource.
+func (r *Registry) DecodeResource(resourceType string, raw map[string]any) (core.Resource, error) {
+	builder, ok := r.resources[resourceType]
+	if !ok {
+		return nil, fmt.Errorf("unknown resource type %q", resourceType)
 	}
-	slices.Sort(names)
-	return names
+	return builder(r.decoder, raw)
 }
 
-// ResourceTypes returns the sorted qualified names of all registered resource subtypes.
-func (r *Registry) ResourceTypes() []string {
-	names := make([]string, 0, len(r.resources))
-	for name := range r.resources {
-		names = append(names, name)
+func build[T validatableResource](typeName string) resourceBuilder {
+	return func(dec core.Decoder, raw map[string]any) (core.Resource, error) {
+		var dst T
+		if err := dec.Decode(raw, &dst); err != nil {
+			return nil, fmt.Errorf("%s: %w", typeName, err)
+		}
+		if err := dst.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", typeName, err)
+		}
+		return dst, nil
 	}
-	slices.Sort(names)
-	return names
+}
+
+func buildFSFile(dec core.Decoder, raw map[string]any) (core.Resource, error) {
+	var spec struct {
+		Path      string   `json:"path"`
+		Content   string   `json:"content"`
+		Mode      any      `json:"mode"`
+		Sudo      bool     `json:"sudo"`
+		Sensitive bool     `json:"sensitive"`
+		Deps      []string `json:"requires"`
+	}
+	if err := dec.Decode(raw, &spec); err != nil {
+		return nil, fmt.Errorf("fs.file: %w", err)
+	}
+	if spec.Path == "" {
+		return nil, fmt.Errorf("fs.file: path is required")
+	}
+	mode, err := parseMode(spec.Mode)
+	if err != nil {
+		return nil, fmt.Errorf("fs.file: mode: %w", err)
+	}
+	return resources.FSFile{
+		Path:      spec.Path,
+		Content:   []byte(spec.Content),
+		Mode:      mode,
+		Sudo:      spec.Sudo,
+		Sensitive: spec.Sensitive,
+		Deps:      spec.Deps,
+	}, nil
+}
+
+func parseMode(v any) (iofs.FileMode, error) {
+	switch m := v.(type) {
+	case nil:
+		return 0, nil
+	case string:
+		u, err := strconv.ParseUint(m, 8, 32)
+		if err != nil || u > 0o7777 {
+			return 0, fmt.Errorf("invalid mode %q", m)
+		}
+		return iofs.FileMode(u), nil
+	case float64:
+		if math.Trunc(m) != m || m < 0 || m > 0o7777 {
+			return 0, fmt.Errorf("mode %v out of range", m)
+		}
+		return iofs.FileMode(uint32(m)), nil
+	default:
+		return 0, fmt.Errorf("unsupported mode type %T", v)
+	}
 }

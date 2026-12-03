@@ -1,8 +1,7 @@
 package dev
 
 import (
-	"github.com/yankli0/mirolu/internal/resources/dnf"
-	"github.com/yankli0/mirolu/internal/resources/git"
+	"github.com/yankli0/mirolu/internal/resources"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
@@ -12,11 +11,7 @@ func gitResources(_ core.Node, cfg Config) []core.Resource {
 		branch = "main"
 	}
 	res := []core.Resource{
-		dnf.Packages{
-			Name:  "git",
-			Names: []string{"git"},
-			Sudo:  true,
-		},
+		resources.DNFPackages{Name: "git", Names: []string{"git"}, Sudo: true},
 	}
 
 	entries := []struct{ key, val string }{
@@ -25,13 +20,13 @@ func gitResources(_ core.Node, cfg Config) []core.Resource {
 		{"init.defaultBranch", branch},
 	}
 	for _, e := range entries {
-		if e.val == "" {
-			continue
+		if e.val != "" {
+			res = append(res, resources.GitConfig{
+				Key:   e.key,
+				Value: e.val,
+				Deps:  []string{"dnf.packages:git"},
+			})
 		}
-		res = append(res, git.Config{
-			Key:   e.key,
-			Value: e.val,
-		})
 	}
 	return res
 }

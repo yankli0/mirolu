@@ -1,0 +1,98 @@
+package resources
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	iofs "io/fs"
+
+	"github.com/yankli0/mirolu/pkg/core"
+)
+
+// FSFile manages a regular file's contents and mode via Transport.
+type FSFile struct {
+	Path      string
+	Content   []byte
+	Mode      iofs.FileMode
+	Sudo      bool
+	Sensitive bool
+	Deps      []string
+}
+
+func (f FSFile) ID() string          { return "fs.file:" + f.Path }
+func (f FSFile) Type() string        { return "fs.file" }
+func (f FSFile) DependsOn() []string { return f.Deps }
+func (f FSFile) NeedsSudo() bool     { return f.Sudo }
+func (f FSFile) IsSensitive() bool   { return f.Sensitive }
+
+func (f FSFile) mode() iofs.FileMode {
+	if f.Mode == 0 {
+		return 0o644
+	}
+	return f.Mode.Perm()
+}
+
+func (f FSFile) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	return core.CheckFile(ctx, rc.Transport, f.Path, f.Content, f.mode(), f.Sudo, f.Sensitive)
+}
+
+func (f FSFile) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	mode := f.mode()
+	if err := rc.Transport.WriteFile(ctx, f.Path, f.Content, mode, f.Sudo); err != nil {
+		return core.ResourceState{}, err
+	}
+	return core.NewResourceState(f, f.Content, map[string]any{
+		"path": f.Path,
+		"mode": fmt.Sprintf("%04o", mode),
+		"sudo": f.Sudo,
+	}), nil
+}
+
+// FSSymlink manages a symbolic link pointing Link -> Target via Transport.
+type FSSymlink struct {
+	Target string   `json:"target"`
+	Link   string   `json:"link"`
+	Force  bool     `json:"force"`
+	Sudo   bool     `json:"sudo"`
+	Deps   []string `json:"requires"`
+}
+
+func (s FSSymlink) ID() string          { return "fs.symlink:" + s.Link }
+func (s FSSymlink) Type() string        { return "fs.symlink" }
+func (s FSSymlink) DependsOn() []string { return s.Deps }
+func (s FSSymlink) NeedsSudo() bool     { return s.Sudo }
+
+func (s FSSymlink) Validate() error {
+	if s.Target == "" || s.Link == "" {
+		return errors.New("target and link are required")
+	}
+	return nil
+}
+
+func (s FSSymlink) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	info, err := rc.Transport.Stat(ctx, s.Link, s.Sudo)
+	if err != nil {
+		return core.Change{}, err
+	}
+	if !info.Exists {
+		return core.Change{Action: core.ActionCreate, Summary: fmt.Sprintf("link %s -> %s", s.Link, s.Target)}, nil
+	}
+	if info.IsSymlink && info.LinkTarget == s.Target {
+		return core.Change{Action: core.ActionNoop}, nil
+	}
+	if !info.IsSymlink && !s.Force {
+		return core.Change{}, fmt.Errorf("fs.symlink %q: path exists and is not a symlink (set force=true to replace)", s.Link)
+	}
+	return core.Change{Action: core.ActionUpdate, Summary: fmt.Sprintf("relink %s -> %s", s.Link, s.Target)}, nil
+}
+
+func (s FSSymlink) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	if err := rc.Transport.Symlink(ctx, s.Target, s.Link, s.Sudo); err != nil {
+		return core.ResourceState{}, err
+	}
+	return core.NewResourceState(s, []byte(s.Target), map[string]any{
+		"link":   s.Link,
+		"target": s.Target,
+		"sudo":   s.Sudo,
+	}), nil
+}

@@ -2,10 +2,14 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/internal/transports/fake"
@@ -15,28 +19,19 @@ import (
 type mockResource struct {
 	id       string
 	typ      string
-	reqs     []string
-	provides []string
-	needs    []string
+	deps     []string
 	action   core.Action
-	actionFn func() core.Action
 	applyErr error
 	applied  *int
 	hash     string
 }
 
-func (m mockResource) ID() string         { return m.id }
-func (m mockResource) Type() string       { return m.typ }
-func (m mockResource) Requires() []string { return m.reqs }
-func (m mockResource) Provides() []string { return m.provides }
-func (m mockResource) Needs() []string    { return m.needs }
+func (m mockResource) ID() string          { return m.id }
+func (m mockResource) Type() string        { return m.typ }
+func (m mockResource) DependsOn() []string { return m.deps }
 
 func (m mockResource) Check(_ context.Context, _ core.ResourceContext) (core.Change, error) {
-	act := m.action
-	if m.actionFn != nil {
-		act = m.actionFn()
-	}
-	return core.Change{Action: act, Summary: "check " + m.id}, nil
+	return core.Change{Action: m.action, Summary: "check " + m.id}, nil
 }
 
 func (m mockResource) Apply(_ context.Context, _ core.ResourceContext, _ core.Change) (core.ResourceState, error) {
@@ -49,26 +44,17 @@ func (m mockResource) Apply(_ context.Context, _ core.ResourceContext, _ core.Ch
 	return core.ResourceState{ID: m.id, Type: m.typ, Hash: m.hash}, nil
 }
 
-func newFakeTransport() *fake.FakeTransport {
-	tr := fake.New()
-	tr.Results["uname -n"] = core.CmdResult{Stdout: []byte("demo\n")}
-	tr.Results["id -un"] = core.CmdResult{Stdout: []byte("demo\n")}
-	tr.Results["getent passwd demo"] = core.CmdResult{Stdout: []byte("demo:x:1000:1000:Demo User:/home/demo:/bin/bash\n")}
-	return tr
-}
-
-func TestEngineOrderAndRequires(t *testing.T) {
-	tr := newFakeTransport()
+func TestEngineOrderAndDependsOn(t *testing.T) {
 	node := core.Node{
 		Name:      "test-node",
-		Transport: tr,
+		Transport: fake.New(),
 		Modules: []core.Module{
 			{
 				Name: "m",
 				Build: func(core.Node) []core.Resource {
 					return []core.Resource{
 						mockResource{id: "c", typ: "test.res", action: core.ActionNoop},
-						mockResource{id: "a", typ: "test.res", reqs: []string{"b"}, action: core.ActionNoop},
+						mockResource{id: "a", typ: "test.res", deps: []string{"b"}, action: core.ActionNoop},
 						mockResource{id: "b", typ: "test.res", action: core.ActionNoop},
 					}
 				},
@@ -86,8 +72,8 @@ func TestEngineOrderAndRequires(t *testing.T) {
 		t.Fatalf("Plan: %v", err)
 	}
 
-	// b and c have in-degree 0 (sorted lexically: b, c); a depends on b so runs after.
-	want := []string{"b", "c", "a"}
+	// Declaration order is preserved unless DependsOn overrides it: c (0), b (2), then a (1, depends on b).
+	want := []string{"c", "b", "a"}
 	if !slices.Equal(plan.Order, want) {
 		t.Fatalf("Order = %v, want %v", plan.Order, want)
 	}
@@ -113,15 +99,15 @@ func TestEngineDAGErrors(t *testing.T) {
 			wantErr: "duplicate resource id",
 		},
 		{
-			name:      "unknown requires",
-			resources: []core.Resource{mockResource{id: "a", typ: "test.res", reqs: []string{"missing"}}},
-			wantErr:   "requires unknown",
+			name:      "unknown dependency",
+			resources: []core.Resource{mockResource{id: "a", typ: "test.res", deps: []string{"missing"}}},
+			wantErr:   "depends on unknown",
 		},
 		{
 			name: "cycle",
 			resources: []core.Resource{
-				mockResource{id: "a", typ: "test.res", reqs: []string{"b"}},
-				mockResource{id: "b", typ: "test.res", reqs: []string{"a"}},
+				mockResource{id: "a", typ: "test.res", deps: []string{"b"}},
+				mockResource{id: "b", typ: "test.res", deps: []string{"a"}},
 			},
 			wantErr: "cycle",
 		},
@@ -131,7 +117,7 @@ func TestEngineDAGErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			node := core.Node{
 				Name:      "test-node",
-				Transport: newFakeTransport(),
+				Transport: fake.New(),
 				Modules: []core.Module{
 					{Name: "m", Build: func(core.Node) []core.Resource { return tc.resources }},
 				},
@@ -151,7 +137,7 @@ func TestEnginePlanVsApply(t *testing.T) {
 	var appliedA, appliedB int
 	node := core.Node{
 		Name:      "test-node",
-		Transport: newFakeTransport(),
+		Transport: fake.New(),
 		Modules: []core.Module{
 			{
 				Name: "m",
@@ -198,137 +184,20 @@ func TestEnginePlanVsApply(t *testing.T) {
 	}
 }
 
-func TestEngineAutoDepsAndCycle(t *testing.T) {
-	node := core.Node{
-		Name:      "test-node",
-		Transport: newFakeTransport(),
-		Modules: []core.Module{
-			{
-				Name: "m",
-				Build: func(core.Node) []core.Resource {
-					return []core.Resource{
-						// Lexically first ("a"), but needs pkg:git provided by "z" (and an unmatched pkg:base).
-						mockResource{
-							id:       "a-config",
-							typ:      "git.config",
-							needs:    []string{core.PkgKey("git"), core.PkgKey("base")},
-							provides: []string{core.PathKey("/home/demo/.gitconfig")},
-							action:   core.ActionUpdate,
-						},
-						// Self-providing + self-needing must skip self-edge cleanly.
-						mockResource{
-							id:       "z-pkgs",
-							typ:      "dnf.packages",
-							provides: []string{core.PkgKey("git")},
-							needs:    []string{core.PkgKey("git")},
-							action:   core.ActionCreate,
-						},
-					}
-				},
-			},
-		},
-	}
-
-	eng, err := engine.Open(node)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	eng.SetStateDir(t.TempDir())
-	plan, err := eng.Plan(t.Context(), node)
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
-	}
-	want := []string{"z-pkgs", "a-config"}
-	if !slices.Equal(plan.Order, want) {
-		t.Fatalf("Order = %v, want %v", plan.Order, want)
-	}
-	if plan.Changes[0].Pending {
-		t.Fatal("upstream provider should not be Pending")
-	}
-	if !plan.Changes[1].Pending {
-		t.Fatal("downstream needer should be Pending when provider changes")
-	}
-
-	// Auto-dep cycle detection.
-	cycleNode := core.Node{
-		Name:      "cycle",
-		Transport: newFakeTransport(),
-		Modules: []core.Module{
-			{
-				Name: "m",
-				Build: func(core.Node) []core.Resource {
-					return []core.Resource{
-						mockResource{id: "r1", typ: "t", provides: []string{"k1"}, needs: []string{"k2"}},
-						mockResource{id: "r2", typ: "t", provides: []string{"k2"}, needs: []string{"k1"}},
-					}
-				},
-			},
-		},
-	}
-	eng2, _ := engine.Open(cycleNode)
-	eng2.SetStateDir(t.TempDir())
-	if _, err := eng2.Plan(t.Context(), cycleNode); err == nil || !strings.Contains(err.Error(), "cycle") {
-		t.Fatalf("expected auto-dep cycle error, got %v", err)
-	}
-}
-
-func TestEnginePreviewGuard(t *testing.T) {
-	actA := core.ActionCreate
-	actB := core.ActionUpdate
-	node := core.Node{
-		Name:      "test-node",
-		Transport: newFakeTransport(),
-		Modules: []core.Module{
-			{
-				Name: "m",
-				Build: func(core.Node) []core.Resource {
-					return []core.Resource{
-						mockResource{id: "a", typ: "t", actionFn: func() core.Action { return actA }},
-						mockResource{id: "b", typ: "t", reqs: []string{"a"}, actionFn: func() core.Action { return actB }},
-					}
-				},
-			},
-		},
-	}
-
-	eng, err := engine.Open(node)
-	if err != nil {
-		t.Fatalf("Open: %v", err)
-	}
-	eng.SetStateDir(t.TempDir())
-	preview, err := eng.Plan(t.Context(), node)
-	if err != nil {
-		t.Fatalf("Plan: %v", err)
-	}
-
-	// Downstream pending resource "b" changing action is allowed.
-	actB = core.ActionNoop
-	if _, err := eng.ApplyWithPreview(t.Context(), node, preview); err != nil {
-		t.Fatalf("ApplyWithPreview should allow pending drift: %v", err)
-	}
-
-	// Non-pending resource "a" changing action must abort.
-	actA = core.ActionUpdate
-	_, err = eng.ApplyWithPreview(t.Context(), node, preview)
-	if err == nil || !strings.Contains(err.Error(), "state changed since plan for a; run apply again") {
-		t.Fatalf("expected preview drift error, got %v", err)
-	}
-}
-
 func TestEnginePartialFailure(t *testing.T) {
 	boom := errors.New("disk full")
 	var appliedC int
 	node := core.Node{
 		Name:      "test-node",
-		Transport: newFakeTransport(),
+		Transport: fake.New(),
 		Modules: []core.Module{
 			{
 				Name: "m",
 				Build: func(core.Node) []core.Resource {
 					return []core.Resource{
 						mockResource{id: "a", typ: "t", action: core.ActionCreate, hash: "sha256:a"},
-						mockResource{id: "b", typ: "t", reqs: []string{"a"}, action: core.ActionUpdate, applyErr: boom},
-						mockResource{id: "c", typ: "t", reqs: []string{"b"}, action: core.ActionCreate, applied: &appliedC},
+						mockResource{id: "b", typ: "t", deps: []string{"a"}, action: core.ActionUpdate, applyErr: boom},
+						mockResource{id: "c", typ: "t", deps: []string{"b"}, action: core.ActionCreate, applied: &appliedC},
 					}
 				},
 			},
@@ -355,5 +224,118 @@ func TestEnginePartialFailure(t *testing.T) {
 	}
 	if _, ok := plan.States["a"]; !ok {
 		t.Fatal("expected succeeded resource a to be present in partial States")
+	}
+}
+
+type sensitiveResource struct {
+	id        string
+	checkErr  error
+	applyErr  error
+	needsSudo bool
+}
+
+func (s sensitiveResource) ID() string          { return s.id }
+func (s sensitiveResource) Type() string        { return "fs.file" }
+func (s sensitiveResource) DependsOn() []string { return nil }
+func (s sensitiveResource) IsSensitive() bool   { return true }
+func (s sensitiveResource) NeedsSudo() bool     { return s.needsSudo }
+
+func (s sensitiveResource) Check(_ context.Context, _ core.ResourceContext) (core.Change, error) {
+	if s.checkErr != nil {
+		return core.Change{}, s.checkErr
+	}
+	return core.Change{
+		Action:    core.ActionUpdate,
+		Summary:   "update /etc/secret.conf",
+		Before:    "old=CANARY_MIROLU_991",
+		After:     "new=CANARY_MIROLU_991",
+		Sensitive: true,
+	}, nil
+}
+
+func (s sensitiveResource) Apply(_ context.Context, _ core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	if s.applyErr != nil {
+		return core.ResourceState{}, s.applyErr
+	}
+	return core.ResourceState{
+		ID:        s.id,
+		Type:      s.Type(),
+		Hash:      "sha256:CANARY_MIROLU_991",
+		Data:      map[string]any{"value": "CANARY_MIROLU_991"},
+		UpdatedAt: time.Now().UTC(),
+	}, nil
+}
+
+func TestEngineSensitiveCanaryZeroLeakage(t *testing.T) {
+	const canary = "CANARY_MIROLU_991"
+	stateDir := t.TempDir()
+	node := core.Node{
+		Name:      "demo",
+		Transport: fake.New(),
+		Modules: []core.Module{{
+			Name: "secrets",
+			Build: func(core.Node) []core.Resource {
+				return []core.Resource{sensitiveResource{id: "fs.file:/etc/secret.conf", needsSudo: true}}
+			},
+		}},
+	}
+
+	eng, err := engine.Open(node)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	eng.SetStateDir(stateDir)
+
+	plan, err := eng.Plan(t.Context(), node)
+	if err != nil || !plan.NeedsSudo {
+		t.Fatalf("Plan = (NeedsSudo=%v, err=%v)", plan.NeedsSudo, err)
+	}
+	planJSON, _ := json.Marshal(plan)
+	if strings.Contains(string(planJSON), canary) {
+		t.Fatalf("canary leaked in plan JSON: %s", planJSON)
+	}
+
+	applied, err := eng.Apply(t.Context(), node, false)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if st := applied.States["fs.file:/etc/secret.conf"]; st.Hash != "" || st.Data != nil {
+		t.Fatalf("expected redacted state, got %+v", st)
+	}
+	rawState, err := os.ReadFile(filepath.Join(stateDir, "demo.json"))
+	if err != nil || strings.Contains(string(rawState), canary) {
+		t.Fatalf("canary leaked in state file (err=%v):\n%s", err, rawState)
+	}
+
+	// Check and Apply errors must also redact the canary.
+	for _, tc := range []struct {
+		name string
+		res  sensitiveResource
+		run  func(*engine.Engine, core.Node) (engine.Plan, error)
+	}{
+		{
+			name: "check error",
+			res:  sensitiveResource{id: "fs.file:/etc/secret.conf", checkErr: errors.New("read " + canary)},
+			run:  func(e *engine.Engine, n core.Node) (engine.Plan, error) { return e.Plan(t.Context(), n) },
+		},
+		{
+			name: "apply error",
+			res:  sensitiveResource{id: "fs.file:/etc/secret.conf", applyErr: errors.New("write " + canary)},
+			run:  func(e *engine.Engine, n core.Node) (engine.Plan, error) { return e.Apply(t.Context(), n, false) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := core.Node{
+				Name:      "demo",
+				Transport: fake.New(),
+				Modules:   []core.Module{{Name: "secrets", Build: func(core.Node) []core.Resource { return []core.Resource{tc.res} }}},
+			}
+			e, _ := engine.Open(n)
+			e.SetStateDir(t.TempDir())
+			p, err := tc.run(e, n)
+			if err == nil || strings.Contains(err.Error(), canary) || strings.Contains(p.Changes[0].Error, canary) {
+				t.Fatalf("canary leaked or missing error: err=%v change=%+v", err, p.Changes[0])
+			}
+		})
 	}
 }

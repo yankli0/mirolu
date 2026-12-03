@@ -73,3 +73,17 @@ Defined in `mise.toml` (`go 1.27.4`, `golangci-lint`, `gitleaks`):
 - **SELinux-safe writes**: temp file in the target directory (never `mv` from `/tmp`), then `restorecon -F`.
 - **Sudo**: `sudo -v` once on TTY before apply when sudo resources exist; `sudo -n` per transport call; mirolu itself runs as the normal user.
 - **Fedora**: DNF5 syntax only; Tailscale `>= 1.104.4`; rootless user services via `systemctl --user` with `XDG_RUNTIME_DIR` (never `sudo systemctl --user`) + `loginctl enable-linger`; Snapper via `libdnf5-plugin-actions` (Btrfs only); Quadlets on `proxy.network` with `:z`/`:Z` labels + `quadlet -dryrun`.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live in Linear (team `Mirolu` / `MRL`, project `Mirolu` / `P-MRL-4`) via the Linear MCP server. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.

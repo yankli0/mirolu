@@ -64,6 +64,9 @@ linters:
             - "$gostd"
             - "github.com/yankli0/mirolu/pkg/core"
             - "github.com/yankli0/mirolu/internal/registry"
+            - "github.com/yankli0/mirolu/internal/resources"
+            - "github.com/yankli0/mirolu/internal/transports"
+            - "github.com/yankli0/mirolu/internal/decoders"
 
         transports-boundary:
           files:

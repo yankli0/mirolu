@@ -4,7 +4,7 @@ package baseos
 import (
 	"fmt"
 
-	"github.com/yankli0/mirolu/internal/resources/fs"
+	"github.com/yankli0/mirolu/internal/resources"
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
@@ -14,13 +14,13 @@ func Module() core.Module {
 		Name: "baseos",
 		Build: func(node core.Node) []core.Resource {
 			return []core.Resource{
-				fs.File{
+				resources.FSFile{
 					Path:    "/etc/motd",
 					Content: fmt.Appendf(nil, "Managed by Mirolu (%s)\n", node.Name),
 					Mode:    0o644,
 					Sudo:    true,
 				},
-				fs.File{
+				resources.FSFile{
 					Path:    "/etc/sysctl.d/90-mirolu.conf",
 					Content: []byte("# Managed by Mirolu\nfs.inotify.max_user_watches = 524288\n"),
 					Mode:    0o644,

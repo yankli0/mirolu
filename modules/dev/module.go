@@ -10,7 +10,7 @@ type Config struct {
 	DefaultBranch string
 }
 
-// Module merges all dev resources (git, zsh, cli tools) into one Module.
+// Module merges all dev resources into one Module.
 func Module(cfg Config) core.Module {
 	return core.Module{
 		Name: "dev",
@@ -18,7 +18,9 @@ func Module(cfg Config) core.Module {
 			var res []core.Resource
 			res = append(res, gitResources(node, cfg)...)
 			res = append(res, zshResources(node)...)
-			res = append(res, cliResources(node)...)
+			res = append(res, cliPackages()...)
+			res = append(res, starshipResources(node)...)
+			res = append(res, fastfetchResources(node)...)
 			return res
 		},
 	}

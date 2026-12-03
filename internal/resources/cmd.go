@@ -1,0 +1,56 @@
+package resources
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/yankli0/mirolu/pkg/core"
+)
+
+// CmdRun executes RunScript via "sh -c" when CheckScript exits non-zero.
+type CmdRun struct {
+	Name        string   `json:"name"`
+	CheckScript string   `json:"check"`
+	RunScript   string   `json:"run"`
+	Sudo        bool     `json:"sudo"`
+	Deps        []string `json:"requires"`
+}
+
+func (c CmdRun) ID() string          { return "cmd.run:" + c.Name }
+func (c CmdRun) Type() string        { return "cmd.run" }
+func (c CmdRun) DependsOn() []string { return c.Deps }
+func (c CmdRun) NeedsSudo() bool     { return c.Sudo }
+
+func (c CmdRun) Validate() error {
+	if c.Name == "" || c.CheckScript == "" || c.RunScript == "" {
+		return errors.New("name, check, and run are required")
+	}
+	return nil
+}
+
+func (c CmdRun) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
+	if strings.TrimSpace(c.CheckScript) == "" {
+		return core.Change{}, fmt.Errorf("cmd.run %q: check script is required", c.Name)
+	}
+	out, err := rc.Transport.Run(ctx, core.Cmd{Name: "sh", Args: []string{"-c", c.CheckScript}})
+	if err == nil {
+		return core.Change{Action: core.ActionNoop}, nil
+	}
+	if out.ExitCode < 0 {
+		return core.Change{}, fmt.Errorf("cmd.run %q check: %w", c.Name, err)
+	}
+	return core.Change{Action: core.ActionUpdate, Summary: "run " + c.Name}, nil
+}
+
+func (c CmdRun) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+	out, err := rc.Transport.Run(ctx, core.Cmd{Name: "sh", Args: []string{"-c", c.RunScript}, Sudo: c.Sudo})
+	if err != nil {
+		return core.ResourceState{}, fmt.Errorf("cmd.run %q: %w (%s)", c.Name, err, strings.TrimSpace(string(out.Stderr)))
+	}
+	return core.NewResourceState(c, []byte(c.CheckScript+"\x00"+c.RunScript), map[string]any{
+		"name": c.Name,
+		"sudo": c.Sudo,
+	}), nil
+}
