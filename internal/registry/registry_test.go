@@ -66,6 +66,36 @@ func TestRegistryBuiltIns(t *testing.T) {
 	if _, err := reg.DecodeResource("unknown.type", nil); err == nil {
 		t.Fatal("expected unknown resource type error")
 	}
+
+	// Verify all 16 locked v1 built-in resources are registered and decode cleanly.
+	v1Catalog := map[string]map[string]any{
+		"cmd.run":          {"name": "echo", "check": "true", "run": "true"},
+		"fs.file":          {"path": "/tmp/a", "content": "x"},
+		"fs.dir":           {"path": "/tmp/d"},
+		"fs.symlink":       {"target": "/tmp/a", "link": "/tmp/l"},
+		"dnf.repo":         {"name": "r", "content": "[r]\n"},
+		"dnf.packages":     {"names": []any{"zsh"}},
+		"git.config":       {"key": "user.name", "value": "A"},
+		"mise.tools":       {"tools": map[string]any{"go": "1.27"}},
+		"user.shell":       {"shell": "/usr/bin/zsh"},
+		"system.hostname":  {"name": "demo"},
+		"systemd.unit":     {"name": "sshd.service"},
+		"systemd.linger":   {"user": "alice"},
+		"quadlet.unit":     {"name": "proxy.network", "content": "[Network]\n"},
+		"chezmoi.apply":    {},
+		"flatpak.remote":   {"name": "flathub", "url": "https://dl.flathub.org/repo/flathub.flatpakrepo"},
+		"flatpak.packages": {"names": []any{"org.example.App"}},
+	}
+	for resType, raw := range v1Catalog {
+		res, err := reg.DecodeResource(resType, raw)
+		if err != nil {
+			t.Errorf("DecodeResource(%q): %v", resType, err)
+			continue
+		}
+		if res.Type() != resType {
+			t.Errorf("DecodeResource(%q).Type() = %q", resType, res.Type())
+		}
+	}
 }
 
 func TestRegistryBuiltInDecoders(t *testing.T) {

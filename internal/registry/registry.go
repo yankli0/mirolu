@@ -60,6 +60,9 @@ func New() *Registry {
 	r.RegisterResource("systemd.unit", build[resources.SystemdUnit]("systemd.unit"))
 	r.RegisterResource("systemd.linger", build[resources.SystemdLinger]("systemd.linger"))
 	r.RegisterResource("quadlet.unit", build[resources.QuadletUnit]("quadlet.unit"))
+	r.RegisterResource("chezmoi.apply", build[resources.ChezmoiApply]("chezmoi.apply"))
+	r.RegisterResource("flatpak.remote", build[resources.FlatpakRemote]("flatpak.remote"))
+	r.RegisterResource("flatpak.packages", build[resources.FlatpakPackages]("flatpak.packages"))
 
 	return r
 }
