@@ -4,9 +4,6 @@ package registry
 import (
 	"context"
 	"fmt"
-	iofs "io/fs"
-	"math"
-	"strconv"
 
 	jsondec "github.com/yankli0/mirolu/internal/decoders/json"
 	"github.com/yankli0/mirolu/internal/resources"
@@ -21,7 +18,7 @@ type resourceBuilder func(dec core.Decoder, raw map[string]any) (core.Resource, 
 
 type validatableResource interface {
 	core.Resource
-	Validate() error
+	core.Validatable
 }
 
 // Registry maps built-in transport names and resource types to their implementations.
@@ -46,7 +43,7 @@ func New(dec core.Decoder) *Registry {
 			"cmd.run":         build[resources.CmdRun]("cmd.run"),
 			"dnf.repo":        build[resources.DNFRepo]("dnf.repo"),
 			"dnf.packages":    build[resources.DNFPackages]("dnf.packages"),
-			"fs.file":         buildFSFile,
+			"fs.file":         build[resources.FSFile]("fs.file"),
 			"fs.symlink":      build[resources.FSSymlink]("fs.symlink"),
 			"git.config":      build[resources.GitConfig]("git.config"),
 			"mise.tools":      build[resources.MiseTools]("mise.tools"),
@@ -56,13 +53,13 @@ func New(dec core.Decoder) *Registry {
 	}
 }
 
-// OpenTransport resolves spec.Type and opens a Transport using spec.Config.
-func (r *Registry) OpenTransport(ctx context.Context, spec core.TransportSpec) (core.Transport, error) {
-	opener, ok := r.transports[spec.Type]
+// OpenTransport resolves transportType and opens a Transport using cfg.
+func (r *Registry) OpenTransport(ctx context.Context, transportType string, cfg map[string]any) (core.Transport, error) {
+	opener, ok := r.transports[transportType]
 	if !ok {
-		return nil, fmt.Errorf("unknown transport %q", spec.Type)
+		return nil, fmt.Errorf("unknown transport %q", transportType)
 	}
-	return opener(ctx, spec.Config)
+	return opener(ctx, cfg)
 }
 
 // DecodeResource resolves resourceType (e.g. "dnf.packages") and decodes raw into a core.Resource.
@@ -84,54 +81,5 @@ func build[T validatableResource](typeName string) resourceBuilder {
 			return nil, fmt.Errorf("%s: %w", typeName, err)
 		}
 		return dst, nil
-	}
-}
-
-func buildFSFile(dec core.Decoder, raw map[string]any) (core.Resource, error) {
-	var spec struct {
-		Path      string   `json:"path"`
-		Content   string   `json:"content"`
-		Mode      any      `json:"mode"`
-		Sudo      bool     `json:"sudo"`
-		Sensitive bool     `json:"sensitive"`
-		Deps      []string `json:"requires"`
-	}
-	if err := dec.Decode(raw, &spec); err != nil {
-		return nil, fmt.Errorf("fs.file: %w", err)
-	}
-	if spec.Path == "" {
-		return nil, fmt.Errorf("fs.file: path is required")
-	}
-	mode, err := parseMode(spec.Mode)
-	if err != nil {
-		return nil, fmt.Errorf("fs.file: mode: %w", err)
-	}
-	return resources.FSFile{
-		Path:      spec.Path,
-		Content:   []byte(spec.Content),
-		Mode:      mode,
-		Sudo:      spec.Sudo,
-		Sensitive: spec.Sensitive,
-		Deps:      spec.Deps,
-	}, nil
-}
-
-func parseMode(v any) (iofs.FileMode, error) {
-	switch m := v.(type) {
-	case nil:
-		return 0, nil
-	case string:
-		u, err := strconv.ParseUint(m, 8, 32)
-		if err != nil || u > 0o7777 {
-			return 0, fmt.Errorf("invalid mode %q", m)
-		}
-		return iofs.FileMode(u), nil
-	case float64:
-		if math.Trunc(m) != m || m < 0 || m > 0o7777 {
-			return 0, fmt.Errorf("mode %v out of range", m)
-		}
-		return iofs.FileMode(uint32(m)), nil
-	default:
-		return 0, fmt.Errorf("unsupported mode type %T", v)
 	}
 }

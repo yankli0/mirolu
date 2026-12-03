@@ -1,19 +1,20 @@
 package engine
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-// MachineState is persisted per node (~/.local/state/mirolu/<node>.json).
+// MachineState is persisted on each Node at ~/.local/state/mirolu/state.json (mode 0600, no sudo).
 type MachineState struct {
 	Node      string                        `json:"node"`
 	RunID     string                        `json:"run_id"`
@@ -21,31 +22,32 @@ type MachineState struct {
 	Resources map[string]core.ResourceState `json:"resources"`
 }
 
-// DefaultStateDir returns ~/.local/state/mirolu (or $XDG_STATE_HOME/mirolu).
-func DefaultStateDir() (string, error) {
+func statePath(facts core.Facts) (string, error) {
+	if home := facts.String("home"); home != "" {
+		return filepath.Join(home, ".local", "state", "mirolu", "state.json"), nil
+	}
 	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
-		return filepath.Join(xdg, "mirolu"), nil
+		return filepath.Join(xdg, "mirolu", "state.json"), nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve state path: %w", err)
 	}
-	return filepath.Join(home, ".local", "state", "mirolu"), nil
+	return filepath.Join(home, ".local", "state", "mirolu", "state.json"), nil
 }
 
-// StatePath returns the state JSON path for nodeName inside dir.
-func StatePath(dir, nodeName string) (string, error) {
-	if nodeName == "" || strings.ContainsAny(nodeName, `/\`) || strings.Contains(nodeName, "..") {
-		return "", fmt.Errorf("invalid node name %q", nodeName)
+func loadState(ctx context.Context, tr core.Transport, path string) (MachineState, bool, error) {
+	info, err := tr.Stat(ctx, path, false)
+	if err != nil {
+		return MachineState{}, false, err
 	}
-	return filepath.Join(dir, nodeName+".json"), nil
-}
+	if !info.Exists {
+		return MachineState{Resources: map[string]core.ResourceState{}}, false, nil
+	}
 
-// LoadState reads a node's MachineState JSON file (exists=false when missing).
-func LoadState(path string) (MachineState, bool, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return MachineState{}, false, nil
+	data, err := tr.ReadFile(ctx, path, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return MachineState{Resources: map[string]core.ResourceState{}}, false, nil
 	}
 	if err != nil {
 		return MachineState{}, false, err
@@ -60,8 +62,7 @@ func LoadState(path string) (MachineState, bool, error) {
 	return st, true, nil
 }
 
-// SaveState atomically persists st to path with mode 0600.
-func SaveState(path string, st MachineState) error {
+func saveState(ctx context.Context, tr core.Transport, path string, st MachineState) error {
 	if st.Resources == nil {
 		st.Resources = map[string]core.ResourceState{}
 	}
@@ -69,12 +70,5 @@ func SaveState(path string, st MachineState) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return tr.WriteFile(ctx, path, append(raw, '\n'), 0o600, false)
 }

@@ -1,4 +1,4 @@
-// Package engine orders resources into a DAG and runs Plan/Apply.
+// Package engine orders resources into a DAG and runs Plan/Apply/Status.
 package engine
 
 import (
@@ -15,13 +15,19 @@ type entry struct {
 	res    core.Resource
 }
 
-// sortEntries orders items by explicit DependsOn, preserving declaration order otherwise.
+// sortEntries validates resources, checks Notifier targets, and orders items by
+// explicit DependsOn, preserving declaration order otherwise.
 func sortEntries(items []entry) ([]entry, error) {
 	g := graph.New(func(e entry) string { return e.res.ID() }, graph.Directed(), graph.Acyclic())
 	byID := make(map[string]entry, len(items))
 	pos := make(map[string]int, len(items))
 
 	for i, item := range items {
+		if v, ok := item.res.(core.Validatable); ok {
+			if err := v.Validate(); err != nil {
+				return nil, fmt.Errorf("validate %s: %w", item.res.ID(), err)
+			}
+		}
 		id := item.res.ID()
 		if id == "" {
 			return nil, errors.New("resource has empty id")
@@ -38,6 +44,9 @@ func sortEntries(items []entry) ([]entry, error) {
 
 	for _, item := range items {
 		if err := addDeps(g, byID, item.res); err != nil {
+			return nil, err
+		}
+		if err := validateNotifies(byID, item.res); err != nil {
 			return nil, err
 		}
 	}
@@ -65,6 +74,23 @@ func addDeps(g graph.Graph[string, entry], byID map[string]entry, res core.Resou
 		}
 		if err := g.AddEdge(src, dst); err != nil && !errors.Is(err, graph.ErrEdgeAlreadyExists) {
 			return fmt.Errorf("dependency %q -> %q: %w", src, dst, err)
+		}
+	}
+	return nil
+}
+
+func validateNotifies(byID map[string]entry, res core.Resource) error {
+	n, ok := res.(core.Notifier)
+	if !ok {
+		return nil
+	}
+	for _, targetID := range n.Notifies() {
+		target, exists := byID[targetID]
+		if !exists {
+			return fmt.Errorf("resource %q notifies unknown %q", res.ID(), targetID)
+		}
+		if _, ok := target.res.(core.Triggerable); !ok {
+			return fmt.Errorf("resource %q notifies %q which is not triggerable", res.ID(), targetID)
 		}
 	}
 	return nil

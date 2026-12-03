@@ -54,7 +54,7 @@ func (s UserShell) Check(ctx context.Context, rc core.ResourceContext) (core.Cha
 	if err != nil {
 		return core.Change{}, fmt.Errorf("getent passwd %s: %w (%s)", target, err, strings.TrimSpace(string(out.Stderr)))
 	}
-	current, err := core.ParsePasswdField(string(out.Stdout), 6)
+	current, err := parsePasswdField(string(out.Stdout), 6)
 	if err != nil {
 		return core.Change{}, fmt.Errorf("getent passwd %s: %w", target, err)
 	}
@@ -69,7 +69,7 @@ func (s UserShell) Check(ctx context.Context, rc core.ResourceContext) (core.Cha
 	}, nil
 }
 
-func (s UserShell) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+func (s UserShell) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
 	target, err := s.targetUser(rc)
 	if err != nil {
 		return core.ResourceState{}, err
@@ -86,4 +86,13 @@ func (s UserShell) Apply(ctx context.Context, rc core.ResourceContext, _ core.Ch
 		"user":  target,
 		"shell": s.Shell,
 	}), nil
+}
+
+func parsePasswdField(out string, index int) (string, error) {
+	line, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	fields := strings.Split(strings.TrimSpace(line), ":")
+	if index < 0 || len(fields) <= index || fields[index] == "" {
+		return "", fmt.Errorf("malformed passwd entry %q", line)
+	}
+	return fields[index], nil
 }

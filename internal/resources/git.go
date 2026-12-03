@@ -47,9 +47,6 @@ func (c GitConfig) scope() string {
 
 func (c GitConfig) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	scope := c.scope()
-	if err := validateGitScope(scope); err != nil {
-		return core.Change{}, err
-	}
 
 	out, err := rc.Transport.Run(ctx, core.Cmd{
 		Name: "git",
@@ -78,11 +75,8 @@ func (c GitConfig) Check(ctx context.Context, rc core.ResourceContext) (core.Cha
 	}, nil
 }
 
-func (c GitConfig) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+func (c GitConfig) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
 	scope := c.scope()
-	if err := validateGitScope(scope); err != nil {
-		return core.ResourceState{}, err
-	}
 
 	out, err := rc.Transport.Run(ctx, core.Cmd{
 		Name: "git",

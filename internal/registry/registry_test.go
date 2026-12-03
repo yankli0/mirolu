@@ -4,20 +4,19 @@ import (
 	"testing"
 
 	"github.com/yankli0/mirolu/internal/registry"
-	"github.com/yankli0/mirolu/pkg/core"
 )
 
 func TestRegistryBuiltIns(t *testing.T) {
 	reg := registry.New(nil)
 
-	tr, err := reg.OpenTransport(t.Context(), core.TransportSpec{Type: "local"})
+	tr, err := reg.OpenTransport(t.Context(), "local", nil)
 	if err != nil || tr == nil {
 		t.Fatalf("OpenTransport(local) = (%v, %v)", tr, err)
 	}
-	if _, err := reg.OpenTransport(t.Context(), core.TransportSpec{Type: "local", Config: map[string]any{"bad": 1}}); err == nil {
+	if _, err := reg.OpenTransport(t.Context(), "local", map[string]any{"bad": 1}); err == nil {
 		t.Fatal("expected error for invalid local transport config")
 	}
-	if _, err := reg.OpenTransport(t.Context(), core.TransportSpec{Type: "unknown"}); err == nil {
+	if _, err := reg.OpenTransport(t.Context(), "unknown", nil); err == nil {
 		t.Fatal("expected unknown transport error")
 	}
 
@@ -29,6 +28,9 @@ func TestRegistryBuiltIns(t *testing.T) {
 	}
 	if res, err := reg.DecodeResource("fs.file", map[string]any{"path": "/etc/a", "content": "x", "mode": "0600", "sensitive": true}); err != nil || res.ID() != "fs.file:/etc/a" {
 		t.Fatalf("DecodeResource(fs.file) = (%v, %v)", res, err)
+	}
+	if _, err := reg.DecodeResource("fs.file", map[string]any{"path": "/etc/a", "mode": "0999"}); err == nil {
+		t.Fatal("expected error for invalid fs.file mode")
 	}
 	if _, err := reg.DecodeResource("unknown.type", nil); err == nil {
 		t.Fatal("expected unknown resource type error")

@@ -1,6 +1,6 @@
 package core
 
-// Facts holds untyped per-node facts passed explicitly by the caller or inventory.
+// Facts holds static per-node key-value attributes supplied by the Inventory or caller.
 type Facts map[string]any
 
 // String returns the string value for key, or "" if absent or not a string.
@@ -17,8 +17,8 @@ type Node struct {
 	Modules   []Module  `json:"-"`
 }
 
-// Module is a named declarative group of Resources compiled for a Node.
+// Module is a named declarative group of Resources resolved for a Node.
 type Module struct {
-	Name  string
-	Build func(node Node) []Resource
+	Name      string
+	Resources []Resource
 }

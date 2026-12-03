@@ -22,16 +22,22 @@ func localFacts() core.Facts {
 	return facts
 }
 
-// Demo is the container/local demo node.
-var Demo = core.Node{
-	Name:      "demo",
-	Facts:     localFacts(),
-	Transport: local.New(),
-	Modules: []core.Module{
-		baseos.Module(),
-		dev.Module(dev.Config{
-			GitName:  "demo",
-			GitEmail: "demo@example.com",
-		}),
-	},
+func newDemoNode() core.Node {
+	facts := localFacts()
+	return core.Node{
+		Name:      "demo",
+		Facts:     facts,
+		Transport: local.New(),
+		Modules: []core.Module{
+			baseos.Module("demo"),
+			dev.Module(dev.Config{
+				Home:     facts.String("home"),
+				GitName:  "demo",
+				GitEmail: "demo@example.com",
+			}),
+		},
+	}
 }
+
+// Demo is the container/local demo node.
+var Demo = newDemoNode()

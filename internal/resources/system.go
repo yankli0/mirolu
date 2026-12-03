@@ -44,7 +44,7 @@ func (h SystemHostname) Check(ctx context.Context, rc core.ResourceContext) (cor
 	}, nil
 }
 
-func (h SystemHostname) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+func (h SystemHostname) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
 	out, err := rc.Transport.Run(ctx, core.Cmd{
 		Name: "hostnamectl",
 		Args: []string{"set-hostname", "--", h.Name},

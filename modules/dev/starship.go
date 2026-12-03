@@ -9,12 +9,12 @@ import (
 )
 
 //go:embed files/starship.toml
-var starshipConfig []byte
+var starshipConfig string
 
-func starshipResources(node core.Node) []core.Resource {
+func starshipResources(home string) []core.Resource {
 	return []core.Resource{
 		resources.FSFile{
-			Path:    filepath.Join(node.Facts.String("home"), ".config/starship.toml"),
+			Path:    filepath.Join(home, ".config/starship.toml"),
 			Content: starshipConfig,
 			Mode:    0o644,
 		},

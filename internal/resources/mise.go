@@ -89,7 +89,7 @@ func (t MiseTools) Check(ctx context.Context, rc core.ResourceContext) (core.Cha
 	return core.Change{Action: core.ActionNoop}, nil
 }
 
-func (t MiseTools) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+func (t MiseTools) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
 	path, err := t.configPath(rc)
 	if err != nil {
 		return core.ResourceState{}, err

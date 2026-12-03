@@ -13,10 +13,7 @@ import (
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-const (
-	repoFileMode         iofs.FileMode = 0o644
-	installSummaryPrefix               = "install "
-)
+const repoFileMode iofs.FileMode = 0o644
 
 // DNFRepo manages a DNF5 repository file under /etc/yum.repos.d/<Name>.repo by content.
 type DNFRepo struct {
@@ -36,13 +33,14 @@ func (r DNFRepo) Validate() error {
 	}
 	return nil
 }
+
 func (r DNFRepo) repoPath() string { return "/etc/yum.repos.d/" + r.Name + ".repo" }
 
 func (r DNFRepo) Check(ctx context.Context, rc core.ResourceContext) (core.Change, error) {
 	return core.CheckFile(ctx, rc.Transport, r.repoPath(), []byte(r.Content), repoFileMode, true, false)
 }
 
-func (r DNFRepo) Apply(ctx context.Context, rc core.ResourceContext, _ core.Change) (core.ResourceState, error) {
+func (r DNFRepo) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
 	path := r.repoPath()
 	if err := rc.Transport.WriteFile(ctx, path, []byte(r.Content), repoFileMode, true); err != nil {
 		return core.ResourceState{}, err
@@ -89,12 +87,12 @@ func (p DNFPackages) Check(ctx context.Context, rc core.ResourceContext) (core.C
 	}
 	return core.Change{
 		Action:  core.ActionCreate,
-		Summary: installSummaryPrefix + strings.Join(missing, ", "),
+		Summary: "install " + strings.Join(missing, ", "),
 	}, nil
 }
 
-func (p DNFPackages) Apply(ctx context.Context, rc core.ResourceContext, ch core.Change) (core.ResourceState, error) {
-	missing, err := p.resolveMissing(ctx, rc.Transport, ch)
+func (p DNFPackages) Apply(ctx context.Context, rc core.ResourceContext) (core.ResourceState, error) {
+	missing, err := missingPackages(ctx, rc.Transport, p.Names)
 	if err != nil {
 		return core.ResourceState{}, err
 	}
@@ -110,13 +108,6 @@ func (p DNFPackages) Apply(ctx context.Context, rc core.ResourceContext, ch core
 	return p.resourceState(missing), nil
 }
 
-func (p DNFPackages) resolveMissing(ctx context.Context, tr core.Transport, ch core.Change) ([]string, error) {
-	if missing := missingFromChange(ch); len(missing) > 0 {
-		return missing, nil
-	}
-	return missingPackages(ctx, tr, p.Names)
-}
-
 func (p DNFPackages) resourceState(installed []string) core.ResourceState {
 	sorted := slices.Clone(p.Names)
 	slices.Sort(sorted)
@@ -125,21 +116,6 @@ func (p DNFPackages) resourceState(installed []string) core.ResourceState {
 		data["installed"] = slices.Clone(installed)
 	}
 	return core.NewResourceState(p, []byte(strings.Join(sorted, "\n")), data)
-}
-
-func missingFromChange(ch core.Change) []string {
-	rest, ok := strings.CutPrefix(ch.Summary, installSummaryPrefix)
-	if !ok || strings.TrimSpace(rest) == "" {
-		return nil
-	}
-	parts := strings.Split(rest, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if pkg := strings.TrimSpace(part); pkg != "" {
-			out = append(out, pkg)
-		}
-	}
-	return out
 }
 
 func missingPackages(ctx context.Context, tr core.Transport, names []string) ([]string, error) {

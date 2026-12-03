@@ -5,7 +5,7 @@ import (
 	"github.com/yankli0/mirolu/pkg/core"
 )
 
-func gitResources(_ core.Node, cfg Config) []core.Resource {
+func gitResources(cfg Config) []core.Resource {
 	branch := cfg.DefaultBranch
 	if branch == "" {
 		branch = "main"

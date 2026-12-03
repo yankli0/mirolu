@@ -1,5 +1,5 @@
-// Package core defines Mirolu's public domain contracts: Transport, State,
-// Resource, Module, Node, and Inventory.
+// Package core defines Mirolu's pure domain contracts ($gostd only):
+// Transport, Resource, Change, ResourceState, Node, Module, Facts, and FormatDecoder.
 package core
 
 import (
@@ -29,7 +29,7 @@ type FileInfo struct {
 	LinkTarget string
 }
 
-// Transport abstracts OS command and file operations against a target host.
+// Transport abstracts OS command and file operations against a target Node.
 type Transport interface {
 	Run(ctx context.Context, cmd Cmd) (CmdResult, error)
 	Stat(ctx context.Context, path string, sudo bool) (FileInfo, error)
@@ -37,4 +37,9 @@ type Transport interface {
 	WriteFile(ctx context.Context, path string, data []byte, mode fs.FileMode, sudo bool) error
 	Symlink(ctx context.Context, target, link string, sudo bool) error
 	Close() error
+}
+
+// SudoPreAuther is an optional Transport capability for interactive upfront sudo auth.
+type SudoPreAuther interface {
+	PreAuthSudo(ctx context.Context) error
 }

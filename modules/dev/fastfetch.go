@@ -9,12 +9,12 @@ import (
 )
 
 //go:embed files/fastfetch.jsonc
-var fastfetchConfig []byte
+var fastfetchConfig string
 
-func fastfetchResources(node core.Node) []core.Resource {
+func fastfetchResources(home string) []core.Resource {
 	return []core.Resource{
 		resources.FSFile{
-			Path:    filepath.Join(node.Facts.String("home"), ".config/fastfetch/config.jsonc"),
+			Path:    filepath.Join(home, ".config/fastfetch/config.jsonc"),
 			Content: fastfetchConfig,
 			Mode:    0o644,
 		},

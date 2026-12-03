@@ -9,9 +9,9 @@ import (
 )
 
 //go:embed files/zshrc
-var zshrc []byte
+var zshrc string
 
-func zshResources(node core.Node) []core.Resource {
+func zshResources(home string) []core.Resource {
 	return []core.Resource{
 		resources.DNFPackages{
 			Name:  "zsh",
@@ -19,7 +19,7 @@ func zshResources(node core.Node) []core.Resource {
 			Sudo:  true,
 		},
 		resources.FSFile{
-			Path:    filepath.Join(node.Facts.String("home"), ".zshrc"),
+			Path:    filepath.Join(home, ".zshrc"),
 			Content: zshrc,
 			Mode:    0o644,
 		},

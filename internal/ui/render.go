@@ -42,6 +42,16 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 			return err
 		}
 	}
+	if len(plan.Triggers) > 0 {
+		if _, err := fmt.Fprintf(w, "Triggers: %s\n", strings.Join(plan.Triggers, ", ")); err != nil {
+			return err
+		}
+	}
+	if len(plan.Orphans) > 0 {
+		if _, err := fmt.Fprintf(w, "No longer declared (left in place): %s\n", strings.Join(plan.Orphans, ", ")); err != nil {
+			return err
+		}
+	}
 	_, err := fmt.Fprintf(w, "Plan (%s): %d to change, %d unchanged.\n",
 		plan.NodeName, plan.ChangedCnt, plan.UnchangedCnt)
 	return err

@@ -5,10 +5,11 @@ import "github.com/yankli0/mirolu/pkg/core"
 // Plan represents an execution plan or apply result for a single Node.
 type Plan struct {
 	NodeName     string                        `json:"node_name"`
-	Facts        core.Facts                    `json:"-"`
 	NeedsSudo    bool                          `json:"-"`
 	Order        []string                      `json:"order"`
 	Changes      []core.Change                 `json:"changes"`
+	Triggers     []string                      `json:"triggers,omitempty"`
+	Orphans      []string                      `json:"orphans,omitempty"`
 	ChangedCnt   int                           `json:"changed_cnt"`
 	UnchangedCnt int                           `json:"unchanged_cnt"`
 	States       map[string]core.ResourceState `json:"-"`
