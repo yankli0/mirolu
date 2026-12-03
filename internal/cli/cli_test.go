@@ -2,7 +2,10 @@ package cli_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -54,7 +57,7 @@ func TestCLIPlanApplyAndStatus(t *testing.T) {
 	tr := fake.New()
 	var sudoPreAuthed bool
 	deps := cli.Deps{
-		FindNode: func(string) (core.Node, error) { return testNode(tr), nil },
+		LoadNode: func(context.Context, cli.LoadRequest) (core.Node, error) { return testNode(tr), nil },
 		PreAuthSudo: func(_ *cobra.Command, needsSudo bool) error {
 			sudoPreAuthed = needsSudo
 			return nil
@@ -103,9 +106,49 @@ func TestCLIPlanApplyAndStatus(t *testing.T) {
 
 func TestCLIUnknownNodeError(t *testing.T) {
 	deps := cli.Deps{
-		FindNode: func(string) (core.Node, error) { return core.Node{}, errors.New("unknown node") },
+		LoadNode: func(context.Context, cli.LoadRequest) (core.Node, error) {
+			return core.Node{}, errors.New("unknown node")
+		},
 	}
 	if _, err := runCLI(t, deps, "", "plan", "-n", "nope"); err == nil {
 		t.Fatal("expected unknown node error")
+	}
+}
+
+func TestCLILoadsDeclarativeTOMLInventory(t *testing.T) {
+	dir := t.TempDir()
+	targetFile := filepath.Join(dir, "managed.txt")
+
+	if err := os.MkdirAll(filepath.Join(dir, "nodes"), 0o750); err != nil {
+		t.Fatalf("mkdir nodes: %v", err)
+	}
+	nodeTOML := "name = \"demo-cli-node\"\n" +
+		"[[resources]]\n" +
+		"type = \"fs.file\"\n" +
+		"path = \"" + targetFile + "\"\n" +
+		"content = \"ok\\n\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "nodes", "demo-cli-node.toml"), []byte(nodeTOML), 0o600); err != nil {
+		t.Fatalf("write node: %v", err)
+	}
+
+	// Without --ignore-hostname, local hostname mismatch fails fast.
+	if _, err := runCLI(t, cli.Deps{}, "", "plan", "--config", dir, "--node", "demo-cli-node"); err == nil {
+		t.Fatal("expected hostname mismatch error without --ignore-hostname")
+	}
+
+	// With --config and --ignore-hostname, plan succeeds.
+	out, err := runCLI(t, cli.Deps{}, "", "plan", "--config", dir, "--node", "demo-cli-node", "--ignore-hostname")
+	if err != nil {
+		t.Fatalf("plan with --config: %v (out=%q)", err, out)
+	}
+	if !strings.Contains(out, "1 to change") {
+		t.Fatalf("unexpected plan output: %q", out)
+	}
+
+	// $MIROLU_CONFIG fallback works when --config is omitted.
+	t.Setenv("MIROLU_CONFIG", dir)
+	out, err = runCLI(t, cli.Deps{}, "", "plan", "--node", "demo-cli-node", "--ignore-hostname")
+	if err != nil || !strings.Contains(out, "1 to change") {
+		t.Fatalf("plan with MIROLU_CONFIG: err=%v out=%q", err, out)
 	}
 }

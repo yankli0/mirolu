@@ -49,17 +49,23 @@ description = "Run lint, test, build, and secret-scan"
 depends = ["lint", "test", "build", "secret-scan"]
 
 [tasks.demo]
-description = "Run live non-root Fedora 45 Podman demo (plan -> apply -> plan)"
+description = "Run live non-root Fedora 45 Podman demo (plan -> apply -> plan + status)"
 depends = ["build"]
 run = """
 podman build -t mirolu-demo:f45 -f examples/demo/Containerfile examples/demo
-podman run --rm --hostname demo -v "$PWD/bin/mirolu:/usr/local/bin/mirolu:ro,Z" mirolu-demo:f45 \
+podman run --rm --hostname demo \
+  -v "$PWD/bin/mirolu:/usr/local/bin/mirolu:ro,Z" \
+  -v "$PWD/examples/demo:/demo:ro,Z" \
+  mirolu-demo:f45 \
   sh -euc '
-    mirolu plan --node demo
-    mirolu apply --node demo --yes
-    mirolu plan --node demo --exit-code
+    mirolu plan --config /demo
+    mirolu apply --config /demo --yes
+    mirolu plan --config /demo --exit-code
+    mirolu status --config /demo
     test "$(id -un)" = "demo"
     test -f "$HOME/.zshrc"
+    test -f "$HOME/.config/starship.toml"
+    test -f "$HOME/.config/fastfetch/config.jsonc"
     grep -q "^demo:.*:/usr/bin/zsh$" /etc/passwd
     ! grep -q "^root:.*:/usr/bin/zsh$" /etc/passwd
   '
