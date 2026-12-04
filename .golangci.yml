@@ -135,6 +135,7 @@ linters:
             - "github.com/yankli0/mirolu/internal/secrets"
             - "filippo.io/age"
             - "filippo.io/age/agessh"
+            - "filippo.io/age/armor"
 
         registry-seam:
           files:
