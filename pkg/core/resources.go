@@ -77,7 +77,7 @@ type Change struct {
 	Error      string `json:"error,omitempty"`
 }
 
-// Redact strips plaintext diff fields and normalizes Summary when Sensitive is set.
+// Redact strips plaintext diff fields and normalizes Summary and Error when Sensitive is set.
 func (c *Change) Redact() {
 	if !c.Sensitive {
 		return
@@ -86,6 +86,9 @@ func (c *Change) Redact() {
 	c.After = ""
 	if c.Action.IsChange() {
 		c.Summary = "(sensitive)"
+	}
+	if c.Error != "" {
+		c.Error = "[redacted sensitive error]"
 	}
 }
 

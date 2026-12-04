@@ -15,6 +15,7 @@ import (
 	"github.com/yankli0/mirolu/internal/engine"
 	"github.com/yankli0/mirolu/internal/inventory"
 	"github.com/yankli0/mirolu/internal/registry"
+	"github.com/yankli0/mirolu/internal/secrets"
 	"github.com/yankli0/mirolu/internal/ui"
 	"github.com/yankli0/mirolu/pkg/core"
 )
@@ -22,6 +23,7 @@ import (
 // LoadRequest carries CLI node-selection flags into the inventory loader.
 type LoadRequest struct {
 	ConfigDir      string
+	IdentityPath   string
 	NodeName       string
 	IgnoreHostname bool
 }
@@ -41,7 +43,12 @@ func defaultDeps() Deps {
 
 func defaultLoadNode(ctx context.Context, req LoadRequest) (core.Node, error) {
 	dir := inventory.ResolveConfigDir(req.ConfigDir)
-	loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(req.IgnoreHostname))
+	loader := inventory.NewLoader(
+		dir,
+		registry.New(),
+		inventory.WithIgnoreHostname(req.IgnoreHostname),
+		inventory.WithSecretDecryptor(secrets.NewStore(req.IdentityPath)),
+	)
 	return loader.LoadNode(ctx, req.NodeName)
 }
 
@@ -68,7 +75,7 @@ func NewRootCmd(version, commit, date string, deps Deps) *cobra.Command {
 		deps.PreAuthSudo = preAuthSudo
 	}
 
-	var configDir string
+	var configDir, identityPath string
 	root := &cobra.Command{
 		Use:           "mirolu",
 		Short:         "Declarative personal infrastructure automation for Fedora Linux",
@@ -76,11 +83,12 @@ func NewRootCmd(version, commit, date string, deps Deps) *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.PersistentFlags().StringVarP(&configDir, "config", "c", "", "Inventory config directory (default $MIROLU_CONFIG or .)")
+	root.PersistentFlags().StringVar(&identityPath, "identity", "", "Age identity file path (default $MIROLU_AGE_IDENTITY or ~/.config/mirolu/age.txt)")
 	root.AddCommand(
 		newVersionCmd(version, commit, date),
-		newPlanCmd(deps, &configDir),
-		newApplyCmd(deps, &configDir),
-		newStatusCmd(deps, &configDir),
+		newPlanCmd(deps, &configDir, &identityPath),
+		newApplyCmd(deps, &configDir, &identityPath),
+		newStatusCmd(deps, &configDir, &identityPath),
 	)
 	return root
 }
@@ -116,7 +124,7 @@ func newVersionCmd(version, commit, date string) *cobra.Command {
 	}
 }
 
-func newPlanCmd(deps Deps, configDir *string) *cobra.Command {
+func newPlanCmd(deps Deps, configDir, identityPath *string) *cobra.Command {
 	var req LoadRequest
 	var exitCode, verbose, asJSON bool
 
@@ -126,6 +134,7 @@ func newPlanCmd(deps Deps, configDir *string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			req.ConfigDir = *configDir
+			req.IdentityPath = *identityPath
 			return runPlan(cmd, deps, req, exitCode, verbose, asJSON)
 		},
 	}
@@ -153,7 +162,7 @@ func runPlan(cmd *cobra.Command, deps Deps, req LoadRequest, exitCode, verbose, 
 	return nil
 }
 
-func newApplyCmd(deps Deps, configDir *string) *cobra.Command {
+func newApplyCmd(deps Deps, configDir, identityPath *string) *cobra.Command {
 	var req LoadRequest
 	var dryRun, yes, verbose, asJSON bool
 
@@ -163,6 +172,7 @@ func newApplyCmd(deps Deps, configDir *string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			req.ConfigDir = *configDir
+			req.IdentityPath = *identityPath
 			return runApply(cmd, deps, req, dryRun, yes, verbose, asJSON)
 		},
 	}
@@ -212,7 +222,7 @@ func applyDirect(cmd *cobra.Command, deps Deps, eng *engine.Engine, node core.No
 	return renderPlanResult(cmd.OutOrStdout(), plan, asJSON, verbose, err)
 }
 
-func newStatusCmd(deps Deps, configDir *string) *cobra.Command {
+func newStatusCmd(deps Deps, configDir, identityPath *string) *cobra.Command {
 	var req LoadRequest
 	var asJSON bool
 
@@ -222,6 +232,7 @@ func newStatusCmd(deps Deps, configDir *string) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			req.ConfigDir = *configDir
+			req.IdentityPath = *identityPath
 			return runStatus(cmd, deps, req, asJSON)
 		},
 	}

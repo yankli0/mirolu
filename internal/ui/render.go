@@ -25,6 +25,7 @@ func RenderPlan(w io.Writer, plan engine.Plan, verbose bool) error {
 	var diffs []core.Change
 
 	for _, ch := range plan.Changes {
+		ch.Redact()
 		if ch.Action.IsChange() && ch.Action != core.ActionFailed {
 			diffs = append(diffs, ch)
 		}

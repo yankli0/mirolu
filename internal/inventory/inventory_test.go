@@ -1,6 +1,8 @@
 package inventory_test
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -354,6 +356,296 @@ content = "missing path"
 		loader := inventory.NewLoader(badDir, registry.New(), inventory.WithIgnoreHostname(true))
 		if _, err := loader.LoadNode(t.Context(), "demo"); err == nil {
 			t.Fatal("expected validation error for fs.file missing path")
+		}
+	})
+}
+
+type stubDecryptor struct {
+	files map[string][]byte
+	calls []string
+	err   error
+}
+
+func (s *stubDecryptor) DecryptFile(path string) ([]byte, error) {
+	s.calls = append(s.calls, path)
+	if s.err != nil {
+		return nil, s.err
+	}
+	if data, ok := s.files[path]; ok {
+		return data, nil
+	}
+	return nil, fmt.Errorf("encrypted fixture %s: %w", path, os.ErrNotExist)
+}
+
+func TestLoaderSecretsAndAutoTainting(t *testing.T) {
+	t.Parallel()
+
+	const canary = "CANARY_MIROLU_991"
+
+	t.Run("secret-free node never invokes decryptor", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "nodes", "plain.toml"), `
+name = "plain"
+[[resources]]
+type = "fs.file"
+path = "/tmp/plain.txt"
+content = "hello"
+`)
+		dec := &stubDecryptor{err: errors.New("decryptor must not be called")}
+		loader := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(dec),
+		)
+		node, err := loader.LoadNode(t.Context(), "plain")
+		if err != nil {
+			t.Fatalf("LoadNode(plain): %v", err)
+		}
+		if len(dec.calls) != 0 {
+			t.Fatalf("expected 0 decrypt calls for secret-free node, got %v", dec.calls)
+		}
+		sr, ok := node.Modules[0].Resources[0].(core.SensitiveResource)
+		if !ok || sr.IsSensitive() {
+			t.Fatalf("plain resource should not be sensitive")
+		}
+	})
+
+	t.Run("age whole-file source and secret:// refs auto-taint supported resources", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `
+name = "demo"
+secrets = ["secrets/shared.toml.age", "secrets/demo.toml.age"]
+
+[[modules]]
+name = "app"
+`)
+		writeFile(t, filepath.Join(dir, "modules", "app.toml"), `
+[[resources]]
+type = "fs.file"
+path = "/etc/app/whole.key"
+source = "secrets/whole.key.age"
+
+[[resources]]
+type = "fs.file"
+path = "/etc/app/db.conf"
+content = "secret://db.password"
+
+[[resources]]
+type = "cmd.run"
+name = "migrate"
+check = "true"
+run = "echo ok"
+[resources.env]
+DB_PASS = "secret://db.password"
+API_KEY = "secret://api.token"
+
+[[resources]]
+type = "quadlet.unit"
+name = "app.container"
+content = "secret://quadlet.unit_body"
+
+[[resources]]
+type = "systemd.unit"
+name = "secret://svc.name"
+user = true
+
+[[resources]]
+type = "fs.file"
+path = "/etc/app/public.conf"
+content = "public=1"
+`)
+		wholeAgePath := filepath.Join(dir, "secrets", "whole.key.age")
+		sharedPath := filepath.Join(dir, "secrets", "shared.toml.age")
+		demoPath := filepath.Join(dir, "secrets", "demo.toml.age")
+		writeFile(t, wholeAgePath, "ciphertext")
+		writeFile(t, sharedPath, "ciphertext")
+		writeFile(t, demoPath, "ciphertext")
+
+		dec := &stubDecryptor{
+			files: map[string][]byte{
+				wholeAgePath: []byte("WHOLE=" + canary + "\n"),
+				sharedPath: []byte(`
+[db]
+password = "old-shared-password"
+[api]
+token = "API_` + canary + `"
+[quadlet]
+unit_body = "[Container]\nImage=alpine\nEnvironment=SECRET=` + canary + `\n"
+[svc]
+name = "app-secret.service"
+`),
+				demoPath: []byte(`
+[db]
+password = "DB_` + canary + `"
+`),
+			},
+		}
+
+		loader := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(dec),
+		)
+		node, err := loader.LoadNode(t.Context(), "demo")
+		if err != nil {
+			t.Fatalf("LoadNode(demo): %v", err)
+		}
+		res := node.Modules[0].Resources
+		if len(res) != 6 {
+			t.Fatalf("got %d resources, want 6", len(res))
+		}
+
+		// First 5 resources consumed secrets and must be auto-tainted.
+		for i := range 5 {
+			sr, ok := res[i].(core.SensitiveResource)
+			if !ok || !sr.IsSensitive() {
+				t.Fatalf("resource[%d] (%s) expected Sensitive=true", i, res[i].ID())
+			}
+		}
+		// Optional interfaces (Triggerable on cmd.run and systemd.unit) must remain intact (no wrapper structs).
+		if _, ok := res[2].(core.Triggerable); !ok {
+			t.Fatal("cmd.run lost core.Triggerable interface")
+		}
+		if _, ok := res[4].(core.Triggerable); !ok {
+			t.Fatal("systemd.unit lost core.Triggerable interface")
+		}
+		// 6th resource did not consume secrets and must remain non-sensitive.
+		if sr, ok := res[5].(core.SensitiveResource); ok && sr.IsSensitive() {
+			t.Fatal("non-secret resource in same module must not be tainted")
+		}
+
+		// Verify decrypted contents and merged override (demo overrides shared) delivered via Transport.
+		tr := fake.New()
+		if _, err := res[0].Apply(t.Context(), core.ResourceContext{Transport: tr}); err != nil {
+			t.Fatalf("Apply whole.key: %v", err)
+		}
+		if f := tr.Files["/etc/app/whole.key"]; f == nil || string(f.Data) != "WHOLE="+canary+"\n" || f.Mode.Perm() != 0o600 {
+			t.Fatalf("whole.key = %+v", f)
+		}
+		if _, err := res[1].Apply(t.Context(), core.ResourceContext{Transport: tr}); err != nil {
+			t.Fatalf("Apply db.conf: %v", err)
+		}
+		if f := tr.Files["/etc/app/db.conf"]; f == nil || string(f.Data) != "DB_"+canary || f.Mode.Perm() != 0o600 {
+			t.Fatalf("db.conf = %+v", f)
+		}
+	})
+
+	t.Run("rejects unsupported resource type and redacts decode error", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `
+name = "demo"
+secrets = ["secrets/shared.toml.age"]
+[[resources]]
+type = "fs.dir"
+path = "secret://dir.path"
+`)
+		sharedPath := filepath.Join(dir, "secrets", "shared.toml.age")
+		writeFile(t, sharedPath, "ciphertext")
+		dec := &stubDecryptor{
+			files: map[string][]byte{
+				sharedPath: []byte("[dir]\npath = \"/srv/" + canary + "\"\n"),
+			},
+		}
+		loader := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(dec),
+		)
+		_, err := loader.LoadNode(t.Context(), "demo")
+		if err == nil {
+			t.Fatal("expected error for secret:// on unsupported fs.dir resource")
+		}
+		if strings.Contains(err.Error(), canary) {
+			t.Fatalf("error leaked canary: %v", err)
+		}
+		if !strings.Contains(err.Error(), "[redacted sensitive error]") {
+			t.Fatalf("expected redacted sensitive error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects world-accessible mode on secret-tainted fs.file without leaking canary", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `
+name = "demo"
+secrets = ["secrets/shared.toml.age"]
+[[resources]]
+type = "fs.file"
+path = "/etc/secret.conf"
+content = "secret://app.token"
+mode = "0644"
+`)
+		sharedPath := filepath.Join(dir, "secrets", "shared.toml.age")
+		writeFile(t, sharedPath, "ciphertext")
+		dec := &stubDecryptor{
+			files: map[string][]byte{
+				sharedPath: []byte("[app]\ntoken = \"" + canary + "\"\n"),
+			},
+		}
+		loader := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(dec),
+		)
+		_, err := loader.LoadNode(t.Context(), "demo")
+		if err == nil {
+			t.Fatal("expected validation failure for world-accessible sensitive fs.file")
+		}
+		if strings.Contains(err.Error(), canary) {
+			t.Fatalf("error leaked canary: %v", err)
+		}
+	})
+
+	t.Run("rejects non-UTF-8 decrypted .age source and invalid secret TOML without leaking canary", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "nodes", "bin.toml"), `
+name = "bin"
+[[resources]]
+type = "fs.file"
+path = "/etc/bin.key"
+source = "secrets/bin.age"
+`)
+		binAge := filepath.Join(dir, "secrets", "bin.age")
+		writeFile(t, binAge, "ciphertext")
+		dec := &stubDecryptor{
+			files: map[string][]byte{
+				binAge: {0xff, 0xfe, 0x00, 0x80},
+			},
+		}
+		loader := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(dec),
+		)
+		if _, err := loader.LoadNode(t.Context(), "bin"); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+			t.Fatalf("expected UTF-8 error for binary .age source, got: %v", err)
+		}
+
+		// Invalid TOML syntax in decrypted secret file must not leak plaintext lines.
+		writeFile(t, filepath.Join(dir, "nodes", "badtoml.toml"), `
+name = "badtoml"
+secrets = ["secrets/broken.toml.age"]
+[[resources]]
+type = "fs.file"
+path = "/etc/secret"
+content = "secret://a.b"
+`)
+		brokenPath := filepath.Join(dir, "secrets", "broken.toml.age")
+		writeFile(t, brokenPath, "ciphertext")
+		decBad := &stubDecryptor{
+			files: map[string][]byte{
+				brokenPath: []byte("broken = " + canary + " [invalid\n"),
+			},
+		}
+		loaderBad := inventory.NewLoader(dir, registry.New(),
+			inventory.WithIgnoreHostname(true),
+			inventory.WithSecretDecryptor(decBad),
+		)
+		_, err := loaderBad.LoadNode(t.Context(), "badtoml")
+		if err == nil {
+			t.Fatal("expected parse error for invalid decrypted TOML")
+		}
+		if strings.Contains(err.Error(), canary) {
+			t.Fatalf("parse error leaked canary: %v", err)
 		}
 	})
 }

@@ -195,16 +195,25 @@ func TestRenderPlanSensitiveCanaryNeverLeaks(t *testing.T) {
 	const canary = "CANARY_MIROLU_991"
 	plan := engine.Plan{
 		NodeName: "demo",
-		Order:    []string{"fs.file:/etc/secret.conf"},
+		Order:    []string{"fs.file:/etc/secret.conf", "cmd.run:secret-job"},
 		Changes: []core.Change{
 			{
 				ResourceID: "fs.file:/etc/secret.conf",
 				Module:     "secrets",
 				Type:       "fs.file",
 				Action:     core.ActionUpdate,
-				Summary:    "update /etc/secret.conf",
+				Summary:    "update " + canary,
 				Before:     "old=" + canary,
 				After:      "new=" + canary,
+				Sensitive:  true,
+			},
+			{
+				ResourceID: "cmd.run:secret-job",
+				Module:     "secrets",
+				Type:       "cmd.run",
+				Action:     core.ActionFailed,
+				Summary:    "run " + canary,
+				Error:      "stderr: " + canary,
 				Sensitive:  true,
 			},
 		},
@@ -220,5 +229,16 @@ func TestRenderPlanSensitiveCanaryNeverLeaks(t *testing.T) {
 	}
 	if !bytes.Contains(buf.Bytes(), []byte("(sensitive diff redacted)")) {
 		t.Fatalf("expected redaction notice in UI output:\n%s", buf.String())
+	}
+	if !bytes.Contains(buf.Bytes(), []byte("[redacted sensitive error]")) {
+		t.Fatalf("expected redacted error notice in UI output:\n%s", buf.String())
+	}
+
+	var jbuf bytes.Buffer
+	if err := ui.WriteJSON(&jbuf, plan); err != nil {
+		t.Fatalf("WriteJSON: %v", err)
+	}
+	if bytes.Contains(jbuf.Bytes(), []byte(canary)) {
+		t.Fatalf("canary leaked in JSON output:\n%s", jbuf.String())
 	}
 }
