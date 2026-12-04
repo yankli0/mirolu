@@ -726,3 +726,53 @@ content = "{{ .Facts.role }}:{{ .Facts.git.name }}:{{ .Facts.git.email }}:{{ .Fa
 		}
 	})
 }
+
+func TestLoadNodeNestedModulesAndRootFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("loads nested modules and resolves root files/ source", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "files", "motd.txt"), "hello nested\n")
+		writeFile(t, filepath.Join(dir, "modules", "base", "system.toml"), `
+[[resources]]
+type = "fs.file"
+path = "/etc/motd"
+source = "files/motd.txt"
+`)
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `
+name = "demo"
+
+[[modules]]
+name = "base/system"
+`)
+
+		loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+		node, err := loader.LoadNode(t.Context(), "demo")
+		if err != nil {
+			t.Fatalf("LoadNode() error = %v", err)
+		}
+		if len(node.Modules) != 1 || node.Modules[0].Name != "base/system" {
+			t.Fatalf("unexpected modules: %+v", node.Modules)
+		}
+		ch, err := node.Modules[0].Resources[0].Check(t.Context(), core.ResourceContext{Transport: fake.New()})
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if ch.After != "hello nested\n" {
+			t.Fatalf("content = %q, want %q", ch.After, "hello nested\n")
+		}
+	})
+
+	t.Run("rejects path traversal in nested module names", func(t *testing.T) {
+		t.Parallel()
+		for _, bad := range []string{"../escape", "base/../escape", "/abs/mod", "base/", `base\sub`} {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), fmt.Sprintf("name = \"demo\"\n[[modules]]\nname = %q\n", bad))
+			loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+			if _, err := loader.LoadNode(t.Context(), "demo"); err == nil {
+				t.Fatalf("expected error for invalid module name %q", bad)
+			}
+		}
+	})
+}

@@ -269,13 +269,14 @@ func (l *Loader) findFile(subdir, name string) (string, string, error) {
 	if label == "" {
 		label = "root"
 	}
-	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
+	allowNested := subdir == "modules"
+	if !isValidRelName(name, allowNested) {
 		return "", "", fmt.Errorf("invalid %s name %q", label, name)
 	}
 	var matches []string
 	var matchedExt string
 	for _, ext := range l.reg.SupportedExtensions() {
-		candidate := filepath.Join(l.configDir, subdir, name+ext)
+		candidate := filepath.Join(l.configDir, subdir, filepath.FromSlash(name)+ext)
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			matches = append(matches, candidate)
 			matchedExt = ext
@@ -288,6 +289,21 @@ func (l *Loader) findFile(subdir, name string) (string, string, error) {
 		return "", "", fmt.Errorf("duplicate %s %q: %s", label, name, strings.Join(matches, ", "))
 	}
 	return matches[0], matchedExt, nil
+}
+
+func isValidRelName(name string, allowNested bool) bool {
+	if name == "" || strings.ContainsRune(name, '\\') {
+		return false
+	}
+	if !allowNested {
+		return !strings.ContainsRune(name, '/') && name != "." && name != ".."
+	}
+	for seg := range strings.SplitSeq(name, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 func (l *Loader) nodeNotFoundError(name string) error {
