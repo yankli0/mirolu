@@ -36,6 +36,44 @@ func TestFSFileCheckApplyAndIdempotency(t *testing.T) {
 	}
 }
 
+func TestFSFileSensitiveDefaultsAndWorldAccessRejection(t *testing.T) {
+	tr := fake.New()
+	rc := core.ResourceContext{Transport: tr}
+
+	const canary = "CANARY_MIROLU_991"
+	f := resources.FSFile{Path: "/etc/secret.env", Content: "TOKEN=" + canary + "\n", Sensitive: true}
+	if err := f.Validate(); err != nil {
+		t.Fatalf("Validate(default sensitive mode): %v", err)
+	}
+	ch, err := f.Check(t.Context(), rc)
+	if err != nil || ch.Action != core.ActionCreate || ch.After != "" || ch.Summary != "(sensitive)" {
+		t.Fatalf("sensitive Check(create) = (%+v, %v)", ch, err)
+	}
+	if _, err := f.Apply(t.Context(), rc); err != nil {
+		t.Fatalf("sensitive Apply: %v", err)
+	}
+	got := tr.Files["/etc/secret.env"]
+	if got == nil || got.Mode.Perm() != 0o600 {
+		t.Fatalf("expected default mode 0600 on sensitive file, got %+v", got)
+	}
+	if ch, err := f.Check(t.Context(), rc); err != nil || ch.Action != core.ActionNoop {
+		t.Fatalf("sensitive Check(noop) = (%+v, %v)", ch, err)
+	}
+
+	for _, okMode := range []core.FileMode{0o600, 0o640, 0o400} {
+		sf := resources.FSFile{Path: "/etc/secret.env", Content: "x", Mode: okMode, Sensitive: true}
+		if err := sf.Validate(); err != nil {
+			t.Fatalf("Validate(%04o) unexpected error: %v", okMode, err)
+		}
+	}
+	for _, badMode := range []core.FileMode{0o644, 0o604, 0o602, 0o601, 0o755} {
+		sf := resources.FSFile{Path: "/etc/secret.env", Content: "x", Mode: badMode, Sensitive: true}
+		if err := sf.Validate(); err == nil {
+			t.Fatalf("Validate(%04o) expected world-accessible mode rejection", badMode)
+		}
+	}
+}
+
 func TestFSDirCheckApplyAndIdempotency(t *testing.T) {
 	tr := fake.New()
 	rc := core.ResourceContext{Transport: tr}

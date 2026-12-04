@@ -29,6 +29,9 @@ func (f FSFile) Validate() error {
 	if f.Path == "" {
 		return errors.New("path is required")
 	}
+	if f.Sensitive && f.mode()&0o007 != 0 {
+		return fmt.Errorf("sensitive file mode %04o must not be world-accessible", f.mode())
+	}
 	return nil
 }
 

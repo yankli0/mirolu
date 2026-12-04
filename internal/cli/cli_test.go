@@ -152,3 +152,63 @@ func TestCLILoadsDeclarativeTOMLInventory(t *testing.T) {
 		t.Fatalf("plan with MIROLU_CONFIG: err=%v out=%q", err, out)
 	}
 }
+
+func TestCLIIdentityFlagAndSensitiveCanaryEndToEnd(t *testing.T) {
+	const canary = "CANARY_MIROLU_991"
+
+	var gotIdentity string
+	tr := fake.New()
+	deps := cli.Deps{
+		LoadNode: func(_ context.Context, req cli.LoadRequest) (core.Node, error) {
+			gotIdentity = req.IdentityPath
+			return core.Node{
+				Name:      "demo",
+				Facts:     core.Facts{"home": "/home/demo"},
+				Transport: tr,
+				Modules: []core.Module{{
+					Name: "secrets",
+					Resources: []core.Resource{
+						resources.FSFile{
+							Path:      "/etc/app/secret.env",
+							Content:   "API_KEY=" + canary + "\n",
+							Sensitive: true,
+						},
+					},
+				}},
+			}, nil
+		},
+		PreAuthSudo: func(_ *cobra.Command, _ bool) error { return nil },
+	}
+
+	// Verify --identity flag reaches LoadRequest and plan (text + JSON) never leaks canary.
+	for _, args := range [][]string{
+		{"plan", "--identity", "/custom/age.txt", "--verbose"},
+		{"plan", "--identity", "/custom/age.txt", "--json"},
+		{"apply", "--identity", "/custom/age.txt", "--yes"},
+		{"apply", "--identity", "/custom/age.txt", "--yes", "--json"},
+		{"status", "--identity", "/custom/age.txt"},
+		{"status", "--identity", "/custom/age.txt", "--json"},
+	} {
+		gotIdentity = ""
+		out, err := runCLI(t, deps, "", args...)
+		if err != nil {
+			t.Fatalf("cli %v failed: %v (out=%q)", args, err, out)
+		}
+		if gotIdentity != "/custom/age.txt" {
+			t.Fatalf("cli %v: IdentityPath = %q, want /custom/age.txt", args, gotIdentity)
+		}
+		if strings.Contains(out, canary) {
+			t.Fatalf("cli %v leaked canary in output:\n%s", args, out)
+		}
+	}
+
+	// Verify file was written with 0600 and persisted MachineState contains zero canary bytes.
+	written := tr.Files["/etc/app/secret.env"]
+	if written == nil || string(written.Data) != "API_KEY="+canary+"\n" || written.Mode.Perm() != 0o600 {
+		t.Fatalf("unexpected written secret file: %+v", written)
+	}
+	stateFile := tr.Files["/home/demo/.local/state/mirolu/state.json"]
+	if stateFile == nil || strings.Contains(string(stateFile.Data), canary) {
+		t.Fatalf("canary leaked or missing in persisted MachineState: %+v", stateFile)
+	}
+}

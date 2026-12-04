@@ -84,6 +84,7 @@ type nodeSpec struct {
 	Name      string           `json:"name"`
 	Transport map[string]any   `json:"transport"`
 	Facts     core.Facts       `json:"facts"`
+	Secrets   []string         `json:"secrets"`
 	Modules   []moduleRefSpec  `json:"modules"`
 	Resources []map[string]any `json:"resources"`
 }
@@ -200,16 +201,23 @@ func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
 		}
 	}
 
+	ns := &nodeSecrets{
+		configDir: l.configDir,
+		files:     spec.Secrets,
+		reg:       l.reg,
+		decryptor: l.decryptor,
+	}
+
 	modules := make([]core.Module, 0, len(spec.Modules)+1)
 	for _, ref := range spec.Modules {
-		mod, err := l.loadModule(nodeName, spec.Facts, ref)
+		mod, err := l.loadModule(nodeName, spec.Facts, ref, ns)
 		if err != nil {
 			return core.Node{}, err
 		}
 		modules = append(modules, mod)
 	}
 	if len(spec.Resources) > 0 {
-		res, err := l.decodeResources(spec.Resources, filepath.Dir(nodePath))
+		res, err := l.decodeResources(spec.Resources, filepath.Dir(nodePath), ns)
 		if err != nil {
 			return core.Node{}, fmt.Errorf("node %q inline resources: %w", nodeName, err)
 		}
@@ -279,7 +287,7 @@ func extractTransport(raw map[string]any) (string, map[string]any, error) {
 	return transportType, cfg, nil
 }
 
-func (l *Loader) loadModule(nodeName string, facts core.Facts, ref moduleRefSpec) (core.Module, error) {
+func (l *Loader) loadModule(nodeName string, facts core.Facts, ref moduleRefSpec, ns *nodeSecrets) (core.Module, error) {
 	modName := strings.TrimSpace(ref.Name)
 	if modName == "" {
 		return core.Module{}, fmt.Errorf("node %q: module entry missing required \"name\"", nodeName)
@@ -320,7 +328,7 @@ func (l *Loader) loadModule(nodeName string, facts core.Facts, ref moduleRefSpec
 		return core.Module{}, fmt.Errorf("decode module %q (%s): %w", modName, modPath, err)
 	}
 
-	res, err := l.decodeResources(spec.Resources, filepath.Dir(modPath))
+	res, err := l.decodeResources(spec.Resources, filepath.Dir(modPath), ns)
 	if err != nil {
 		return core.Module{}, fmt.Errorf("module %q: %w", modName, err)
 	}
@@ -330,7 +338,9 @@ func (l *Loader) loadModule(nodeName string, facts core.Facts, ref moduleRefSpec
 	}, nil
 }
 
-func (l *Loader) decodeResources(rawList []map[string]any, baseDir string) ([]core.Resource, error) {
+const secretRefPrefix = "secret://"
+
+func (l *Loader) decodeResources(rawList []map[string]any, baseDir string, ns *nodeSecrets) ([]core.Resource, error) {
 	out := make([]core.Resource, 0, len(rawList))
 	for i, raw := range rawList {
 		fields := maps.Clone(raw)
@@ -344,42 +354,256 @@ func (l *Loader) decodeResources(rawList []map[string]any, baseDir string) ([]co
 		}
 		delete(fields, "type")
 
-		if err := resolveSource(fields, baseDir); err != nil {
-			return nil, fmt.Errorf("resource[%d] (%s): %w", i, resType, err)
+		label := safeResourceLabel(i, resType, raw)
+
+		sourceTainted, err := l.resolveSource(fields, baseDir)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", label, err)
+		}
+		refTainted, err := resolveSecretRefs(fields, ns)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", label, err)
+		}
+		tainted := sourceTainted || refTainted
+		if tainted {
+			fields["sensitive"] = true
 		}
 
 		res, err := l.reg.DecodeResource(resType, fields)
 		if err != nil {
-			return nil, fmt.Errorf("resource[%d] (%s): %w", i, resType, err)
+			if tainted {
+				return nil, fmt.Errorf("%s: [redacted sensitive error]", label)
+			}
+			return nil, fmt.Errorf("%s: %w", label, err)
 		}
 		out = append(out, res)
 	}
 	return out, nil
 }
 
-func resolveSource(fields map[string]any, baseDir string) error {
+func safeResourceLabel(index int, resType string, preRaw map[string]any) string {
+	for _, key := range []string{"path", "name"} {
+		if v, ok := preRaw[key].(string); ok && v != "" && !strings.HasPrefix(v, secretRefPrefix) {
+			return fmt.Sprintf("resource[%d] (%s:%s)", index, resType, v)
+		}
+	}
+	return fmt.Sprintf("resource[%d] (%s)", index, resType)
+}
+
+func (l *Loader) resolveSource(fields map[string]any, baseDir string) (bool, error) {
 	rawSource, ok := fields["source"]
 	if !ok {
-		return nil
+		return false, nil
 	}
 	if _, hasContent := fields["content"]; hasContent {
-		return errors.New("cannot specify both \"source\" and \"content\"")
+		return false, errors.New("cannot specify both \"source\" and \"content\"")
 	}
 	src, ok := rawSource.(string)
 	if !ok || strings.TrimSpace(src) == "" {
-		return errors.New("\"source\" must be a non-empty string")
+		return false, errors.New("\"source\" must be a non-empty string")
 	}
-	if !filepath.IsAbs(src) {
-		src = filepath.Join(baseDir, src)
+
+	resolved := src
+	if !filepath.IsAbs(resolved) {
+		candidate := filepath.Join(baseDir, resolved)
+		if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
+			rootCandidate := filepath.Join(l.configDir, resolved)
+			if _, rootErr := os.Stat(rootCandidate); rootErr == nil {
+				candidate = rootCandidate
+			}
+		}
+		resolved = candidate
 	}
-	data, err := os.ReadFile(src)
-	if err != nil {
-		return fmt.Errorf("read source %q: %w", src, err)
+
+	var data []byte
+	var err error
+	tainted := strings.HasSuffix(strings.ToLower(src), ".age")
+	if tainted {
+		if l.decryptor == nil {
+			return false, fmt.Errorf("source %q requires a secret decryptor", src)
+		}
+		data, err = l.decryptor.DecryptFile(resolved)
+		if err != nil {
+			return false, fmt.Errorf("decrypt source %q: %w", src, err)
+		}
+	} else {
+		data, err = os.ReadFile(resolved)
+		if err != nil {
+			return false, fmt.Errorf("read source %q: %w", resolved, err)
+		}
 	}
+
 	if !utf8.Valid(data) {
-		return fmt.Errorf("source %q is not valid UTF-8 (binary files are not supported)", src)
+		return false, fmt.Errorf("source %q is not valid UTF-8 (binary files are not supported)", src)
 	}
 	delete(fields, "source")
 	fields["content"] = string(data)
+	return tainted, nil
+}
+
+type nodeSecrets struct {
+	configDir string
+	files     []string
+	reg       *registry.Registry
+	decryptor SecretDecryptor
+
+	loaded bool
+	data   map[string]any
+	err    error
+}
+
+func (ns *nodeSecrets) load() error {
+	if ns.loaded {
+		return ns.err
+	}
+	ns.loaded = true
+	if len(ns.files) == 0 {
+		ns.err = errors.New("no secret files declared on node (set secrets = [...])")
+		return ns.err
+	}
+	if ns.decryptor == nil {
+		ns.err = errors.New("no secret decryptor configured")
+		return ns.err
+	}
+
+	merged := make(map[string]any)
+	for _, rel := range ns.files {
+		if !strings.HasSuffix(strings.ToLower(rel), ".age") {
+			ns.err = fmt.Errorf("secret file %q must end with .age", rel)
+			return ns.err
+		}
+		inner := rel[:len(rel)-len(".age")]
+		ext := strings.ToLower(filepath.Ext(inner))
+		if ext == "" {
+			ns.err = fmt.Errorf("secret file %q must include a format extension before .age (e.g. .toml.age)", rel)
+			return ns.err
+		}
+
+		fullPath := rel
+		if !filepath.IsAbs(fullPath) {
+			fullPath = filepath.Join(ns.configDir, rel)
+		}
+		plain, err := ns.decryptor.DecryptFile(fullPath)
+		if err != nil {
+			ns.err = fmt.Errorf("decrypt secret file %q: %w", rel, err)
+			return ns.err
+		}
+		parsed, err := ns.reg.Parse(ext, plain)
+		if err != nil {
+			// Never include parser error details that might quote decrypted plaintext.
+			ns.err = fmt.Errorf("parse decrypted secret file %q: invalid %s syntax", rel, ext)
+			return ns.err
+		}
+		mergeMaps(merged, parsed)
+	}
+	ns.data = merged
 	return nil
+}
+
+func (ns *nodeSecrets) lookup(dotPath string) (any, error) {
+	if dotPath == "" {
+		return nil, errors.New("empty secret:// reference")
+	}
+	parts := strings.Split(dotPath, ".")
+	if slices.Contains(parts, "") {
+		return nil, fmt.Errorf("invalid secret reference %q", secretRefPrefix+dotPath)
+	}
+	if err := ns.load(); err != nil {
+		return nil, err
+	}
+
+	var cur any = ns.data
+	for _, part := range parts {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, fmt.Errorf("secret %q not found", dotPath)
+		}
+		val, exists := m[part]
+		if !exists {
+			return nil, fmt.Errorf("secret %q not found", dotPath)
+		}
+		cur = val
+	}
+	return cur, nil
+}
+
+func mergeMaps(dst, src map[string]any) {
+	for k, v := range src {
+		if srcSub, ok := v.(map[string]any); ok {
+			if dstSub, ok := dst[k].(map[string]any); ok {
+				mergeMaps(dstSub, srcSub)
+				continue
+			}
+			copied := make(map[string]any, len(srcSub))
+			mergeMaps(copied, srcSub)
+			dst[k] = copied
+			continue
+		}
+		dst[k] = v
+	}
+}
+
+func resolveSecretRefs(fields map[string]any, ns *nodeSecrets) (bool, error) {
+	tainted := false
+	for k, v := range fields {
+		resolved, hit, err := resolveSecretValue(v, ns)
+		if err != nil {
+			return false, err
+		}
+		if hit {
+			fields[k] = resolved
+			tainted = true
+		}
+	}
+	return tainted, nil
+}
+
+func resolveSecretValue(v any, ns *nodeSecrets) (any, bool, error) {
+	switch val := v.(type) {
+	case string:
+		if key, ok := strings.CutPrefix(val, secretRefPrefix); ok {
+			resolved, err := ns.lookup(key)
+			if err != nil {
+				return nil, false, err
+			}
+			return resolved, true, nil
+		}
+		return val, false, nil
+	case map[string]any:
+		cloned := maps.Clone(val)
+		tainted := false
+		for k, elem := range cloned {
+			resolved, hit, err := resolveSecretValue(elem, ns)
+			if err != nil {
+				return nil, false, err
+			}
+			if hit {
+				cloned[k] = resolved
+				tainted = true
+			}
+		}
+		if !tainted {
+			return val, false, nil
+		}
+		return cloned, true, nil
+	case []any:
+		cloned := slices.Clone(val)
+		tainted := false
+		for i, elem := range cloned {
+			resolved, hit, err := resolveSecretValue(elem, ns)
+			if err != nil {
+				return nil, false, err
+			}
+			if hit {
+				cloned[i] = resolved
+				tainted = true
+			}
+		}
+		if !tainted {
+			return val, false, nil
+		}
+		return cloned, true, nil
+	default:
+		return v, false, nil
+	}
 }

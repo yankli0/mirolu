@@ -271,10 +271,12 @@ func TestEnginePartialFailureSkipsTriggers(t *testing.T) {
 }
 
 type sensitiveResource struct {
-	id        string
-	checkErr  error
-	applyErr  error
-	needsSudo bool
+	id         string
+	checkErr   error
+	applyErr   error
+	triggerErr error
+	needsSudo  bool
+	notifies   []string
 }
 
 func (s sensitiveResource) ID() string          { return s.id }
@@ -282,6 +284,7 @@ func (s sensitiveResource) Type() string        { return "fs.file" }
 func (s sensitiveResource) DependsOn() []string { return nil }
 func (s sensitiveResource) IsSensitive() bool   { return true }
 func (s sensitiveResource) NeedsSudo() bool     { return s.needsSudo }
+func (s sensitiveResource) Notifies() []string  { return s.notifies }
 
 func (s sensitiveResource) Check(_ context.Context, _ core.ResourceContext) (core.Change, error) {
 	if s.checkErr != nil {
@@ -307,6 +310,10 @@ func (s sensitiveResource) Apply(_ context.Context, _ core.ResourceContext) (cor
 		Data:      map[string]any{"value": "CANARY_MIROLU_991"},
 		UpdatedAt: time.Now().UTC(),
 	}, nil
+}
+
+func (s sensitiveResource) Trigger(_ context.Context, _ core.ResourceContext) error {
+	return s.triggerErr
 }
 
 func TestEngineSensitiveCanaryZeroLeakage(t *testing.T) {
@@ -364,6 +371,15 @@ func TestEngineSensitiveCanaryZeroLeakage(t *testing.T) {
 			res:  sensitiveResource{id: "fs.file:/etc/secret.conf", applyErr: errors.New("write " + canary)},
 			run:  func(e *engine.Engine) (engine.Plan, error) { return e.Apply(t.Context()) },
 		},
+		{
+			name: "trigger error",
+			res: sensitiveResource{
+				id:         "fs.file:/etc/secret.conf",
+				notifies:   []string{"fs.file:/etc/secret.conf"},
+				triggerErr: errors.New("trigger " + canary),
+			},
+			run: func(e *engine.Engine) (engine.Plan, error) { return e.Apply(t.Context()) },
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := core.Node{
@@ -378,5 +394,15 @@ func TestEngineSensitiveCanaryZeroLeakage(t *testing.T) {
 				t.Fatalf("canary leaked or missing error: err=%v change=%+v", err, p.Changes[0])
 			}
 		})
+	}
+
+	// Status JSON must also contain zero canary bytes.
+	status, err := eng.Status(t.Context())
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	statusJSON, _ := json.Marshal(status)
+	if strings.Contains(string(statusJSON), canary) {
+		t.Fatalf("canary leaked in status JSON: %s", statusJSON)
 	}
 }
