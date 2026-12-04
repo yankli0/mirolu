@@ -179,9 +179,14 @@ func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
 	if spec.Name != "" && spec.Name != nodeName {
 		return core.Node{}, fmt.Errorf("node %s declares mismatched name %q", nodePath, spec.Name)
 	}
-	if spec.Facts == nil {
-		spec.Facts = core.Facts{}
+	globalFacts, err := l.loadGlobalFacts()
+	if err != nil {
+		return core.Node{}, err
 	}
+	mergedFacts := make(core.Facts, len(globalFacts)+len(spec.Facts))
+	mergeMaps(mergedFacts, globalFacts)
+	mergeMaps(mergedFacts, spec.Facts)
+	spec.Facts = mergedFacts
 
 	transportType, transportCfg, err := extractTransport(spec.Transport)
 	if err != nil {
@@ -240,9 +245,32 @@ func (l *Loader) LoadNode(ctx context.Context, name string) (core.Node, error) {
 	}, nil
 }
 
+func (l *Loader) loadGlobalFacts() (core.Facts, error) {
+	path, ext, err := l.findFile("", "facts")
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	rawBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read global facts %s: %w", path, err)
+	}
+	parsed, err := l.reg.Parse(ext, rawBytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse global facts %s: %w", path, err)
+	}
+	return core.Facts(parsed), nil
+}
+
 func (l *Loader) findFile(subdir, name string) (string, string, error) {
+	label := subdir
+	if label == "" {
+		label = "root"
+	}
 	if strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		return "", "", fmt.Errorf("invalid %s name %q", subdir, name)
+		return "", "", fmt.Errorf("invalid %s name %q", label, name)
 	}
 	var matches []string
 	var matchedExt string
@@ -254,10 +282,10 @@ func (l *Loader) findFile(subdir, name string) (string, string, error) {
 		}
 	}
 	if len(matches) == 0 {
-		return "", "", fmt.Errorf("%s %q: %w", subdir, name, os.ErrNotExist)
+		return "", "", fmt.Errorf("%s %q: %w", label, name, os.ErrNotExist)
 	}
 	if len(matches) > 1 {
-		return "", "", fmt.Errorf("duplicate %s %q: %s", subdir, name, strings.Join(matches, ", "))
+		return "", "", fmt.Errorf("duplicate %s %q: %s", label, name, strings.Join(matches, ", "))
 	}
 	return matches[0], matchedExt, nil
 }
