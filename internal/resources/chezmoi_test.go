@@ -1,6 +1,7 @@
 package resources_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 func TestChezmoiApplyCheckApplyAndSensitivity(t *testing.T) {
 	tr := fake.New()
+	tr.Files["/etc/chezmoi.toml"] = &fake.FakeFile{Data: []byte("mode = \"symlink\"\n"), Mode: 0o600}
 	tr.Results["chezmoi --source /srv/dotfiles --config /etc/chezmoi.toml status"] = core.CmdResult{
 		Stdout: []byte(" M .zshrc\n A .config/secret.conf\n"),
 	}
@@ -73,4 +75,39 @@ func TestChezmoiApplyDefaultIDAndValidation(t *testing.T) {
 	if err := bad.Validate(); err == nil {
 		t.Fatal("expected validation error for name with slash")
 	}
+}
+
+func TestChezmoiApplyBootstrapCheck(t *testing.T) {
+	t.Run("missing config file plans update without invoking chezmoi", func(t *testing.T) {
+		tr := fake.New()
+		c := resources.ChezmoiApply{
+			Name:   "dotfiles",
+			Config: "/home/demo/.config/chezmoi/chezmoi.toml",
+		}
+		ch, err := c.Check(t.Context(), core.ResourceContext{Transport: tr})
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if ch.Action != core.ActionUpdate || !ch.Sensitive || ch.Summary != "(sensitive)" {
+			t.Fatalf("unexpected change: %+v", ch)
+		}
+		if len(tr.Calls) != 0 {
+			t.Fatalf("expected chezmoi not to run when config missing, ran: %+v", tr.Calls)
+		}
+	})
+
+	t.Run("missing chezmoi binary plans update", func(t *testing.T) {
+		tr := fake.New()
+		tr.OnRun = func(_ core.Cmd) (core.CmdResult, error) {
+			return core.CmdResult{ExitCode: 127, Stderr: []byte("chezmoi: command not found")}, errors.New("exit 127")
+		}
+		c := resources.ChezmoiApply{Name: "dotfiles"}
+		ch, err := c.Check(t.Context(), core.ResourceContext{Transport: tr})
+		if err != nil {
+			t.Fatalf("Check: %v", err)
+		}
+		if ch.Action != core.ActionUpdate || !ch.Sensitive || ch.Summary != "(sensitive)" {
+			t.Fatalf("unexpected change: %+v", ch)
+		}
+	})
 }
