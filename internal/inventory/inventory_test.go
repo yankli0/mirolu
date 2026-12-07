@@ -649,3 +649,130 @@ content = "secret://a.b"
 		}
 	})
 }
+
+func TestLoadNodeGlobalFacts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("merges root facts.toml beneath node facts and exposes to modules", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "facts.toml"), `
+user = "alice"
+role = "default"
+
+[git]
+name = "Alice"
+email = "alice@example.com"
+branch = "main"
+`)
+		writeFile(t, filepath.Join(dir, "nodes", "workstation.toml"), `
+name = "workstation"
+
+[facts]
+role = "workstation"
+
+[facts.git]
+email = "work@example.com"
+
+[[modules]]
+name = "profile"
+`)
+		writeFile(t, filepath.Join(dir, "modules", "profile.toml"), `
+[[resources]]
+type = "fs.file"
+path = "/home/{{ .Facts.user }}/info.txt"
+content = "{{ .Facts.role }}:{{ .Facts.git.name }}:{{ .Facts.git.email }}:{{ .Facts.git.branch }}"
+`)
+
+		loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+		node, err := loader.LoadNode(t.Context(), "workstation")
+		if err != nil {
+			t.Fatalf("LoadNode() error = %v", err)
+		}
+		if got := node.Facts.String("user"); got != "alice" {
+			t.Fatalf("Facts.user = %q, want alice", got)
+		}
+		if got := node.Facts.String("role"); got != "workstation" {
+			t.Fatalf("Facts.role = %q, want workstation", got)
+		}
+		if len(node.Modules) != 1 || len(node.Modules[0].Resources) != 1 {
+			t.Fatalf("unexpected modules/resources: %+v", node.Modules)
+		}
+		res := node.Modules[0].Resources[0]
+		if got := res.ID(); got != "fs.file:/home/alice/info.txt" {
+			t.Fatalf("resource ID = %q, want fs.file:/home/alice/info.txt", got)
+		}
+		ch, err := res.Check(t.Context(), core.ResourceContext{Transport: fake.New(), Facts: node.Facts})
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		want := "workstation:Alice:work@example.com:main"
+		if ch.After != want {
+			t.Fatalf("file content = %q, want %q", ch.After, want)
+		}
+	})
+
+	t.Run("rejects duplicate root facts files", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "facts.toml"), `user = "alice"`)
+		writeFile(t, filepath.Join(dir, "facts.json"), `{"user": "bob"}`)
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `name = "demo"`)
+
+		loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+		_, err := loader.LoadNode(t.Context(), "demo")
+		if err == nil || !strings.Contains(err.Error(), "duplicate") {
+			t.Fatalf("expected duplicate facts error, got: %v", err)
+		}
+	})
+}
+
+func TestLoadNodeNestedModulesAndRootFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("loads nested modules and resolves root files/ source", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "files", "motd.txt"), "hello nested\n")
+		writeFile(t, filepath.Join(dir, "modules", "base", "system.toml"), `
+[[resources]]
+type = "fs.file"
+path = "/etc/motd"
+source = "files/motd.txt"
+`)
+		writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), `
+name = "demo"
+
+[[modules]]
+name = "base/system"
+`)
+
+		loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+		node, err := loader.LoadNode(t.Context(), "demo")
+		if err != nil {
+			t.Fatalf("LoadNode() error = %v", err)
+		}
+		if len(node.Modules) != 1 || node.Modules[0].Name != "base/system" {
+			t.Fatalf("unexpected modules: %+v", node.Modules)
+		}
+		ch, err := node.Modules[0].Resources[0].Check(t.Context(), core.ResourceContext{Transport: fake.New()})
+		if err != nil {
+			t.Fatalf("Check() error = %v", err)
+		}
+		if ch.After != "hello nested\n" {
+			t.Fatalf("content = %q, want %q", ch.After, "hello nested\n")
+		}
+	})
+
+	t.Run("rejects path traversal in nested module names", func(t *testing.T) {
+		t.Parallel()
+		for _, bad := range []string{"../escape", "base/../escape", "/abs/mod", "base/", `base\sub`} {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "nodes", "demo.toml"), fmt.Sprintf("name = \"demo\"\n[[modules]]\nname = %q\n", bad))
+			loader := inventory.NewLoader(dir, registry.New(), inventory.WithIgnoreHostname(true))
+			if _, err := loader.LoadNode(t.Context(), "demo"); err == nil {
+				t.Fatalf("expected error for invalid module name %q", bad)
+			}
+		}
+	})
+}
